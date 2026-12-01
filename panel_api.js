@@ -2471,16 +2471,58 @@ router.put('/api/combustible/:id', auth, async (req, res) => {
 });
  
 // ── Viajes / bateas (roll off) ────────────────────────────────
+// ── Filtros de Bateas (01-dic): chofer y objetivo ─────────────
+// Con objetivo, cada jornada queda solo con las paradas de ese objetivo y
+// sus bateas/puntos se recalculan sobre esas paradas: "cuántas bateas se
+// llevaron a UCC", no las de toda la jornada. Cada parada conserva su índice
+// original (_idx) para que "Asignar" siga apuntando a la parada correcta.
+function claveObjParada(p) {
+  return p && p.objetivo_id ? 'id:' + p.objetivo_id
+    : 'txt:' + normObjetivo((p && (p.objetivo_nombre || p.texto_original)) || 'Sin objetivo');
+}
+function nomChoferViaje(v) { return v.capataces ? v.capataces.nombre : 'Sin chofer'; }
+function filtrarViajes(viajes, chofer, objetivo) {
+  let out = viajes.map(v => ({ ...v, paradas: (v.paradas || []).map((p, i) => ({ ...p, _idx: i })) }));
+  if (chofer) out = out.filter(v => nomChoferViaje(v) === chofer);
+  if (objetivo) {
+    out = out.map(v => {
+      const ps = v.paradas.filter(p => claveObjParada(p) === objetivo);
+      if (!ps.length) return null;
+      return { ...v, paradas: ps,
+        total_bateas: ps.reduce((a, p) => a + (Number(p.bateas) || 0), 0),
+        puntos_bajada: ps.length };
+    }).filter(Boolean);
+  }
+  return out;
+}
+// Opciones de los desplegables: cada uno cuenta con el OTRO filtro aplicado.
+function opcionesViajes(viajes, chofer, objetivo) {
+  const ch = {}, ob = {};
+  filtrarViajes(viajes, '', objetivo).forEach(v => {
+    const n = nomChoferViaje(v); ch[n] = (ch[n] || 0) + 1;
+  });
+  filtrarViajes(viajes, chofer, '').forEach(v => v.paradas.forEach(p => {
+    const k = claveObjParada(p);
+    const o = ob[k] || (ob[k] = { clave: k, nombre: p.objetivo_nombre || p.texto_original || 'Sin objetivo', bateas: 0 });
+    o.bateas += Number(p.bateas) || 0;
+  }));
+  return {
+    choferes: Object.entries(ch).map(([nombre, jornadas]) => ({ nombre, jornadas }))
+      .sort((a, b) => a.nombre.localeCompare(b.nombre)),
+    objetivos: Object.values(ob).sort((a, b) => a.nombre.localeCompare(b.nombre)),
+  };
+}
+
 router.get('/api/viajes', auth, async (req, res) => {
   try {
     let q = supabase.from('viajes_bateas')
       .select('*, capataces(nombre), unidades(patente)')
-      .order('fecha', { ascending: false }).limit(300);
+      .order('fecha', { ascending: false }).limit(1000);
     if (req.query.desde) q = q.gte('fecha', req.query.desde);
     if (req.query.hasta) q = q.lte('fecha', req.query.hasta);
     const { data, error } = await q;
     if (error) throw error;
-    res.json(data || []);
+    res.json(filtrarViajes(data || [], req.query.chofer || '', req.query.objetivo || '').slice(0, 300));
   } catch (err) {
     console.error('viajes:', err);
     res.status(500).json({ error: 'Error cargando viajes (¿existe la tabla viajes_bateas?)' });
@@ -2495,7 +2537,9 @@ router.get('/api/viajes/indicadores', auth, async (req, res) => {
       .select('*, capataces(nombre), unidades(patente)')
       .gte('fecha', desde).lte('fecha', hasta).order('fecha', { ascending: false });
     if (error) throw error;
-    const viajes = data || [];
+    const chF = req.query.chofer || '', obF = req.query.objetivo || '';
+    const opciones = opcionesViajes(data || [], chF, obF);
+    const viajes = filtrarViajes(data || [], chF, obF);
  
     const kmTotal = viajes.reduce((s, v) => s + (Number(v.km) || 0), 0);
     const bateasTotal = viajes.reduce((s, v) => s + (Number(v.total_bateas) || 0), 0);
@@ -2532,8 +2576,8 @@ router.get('/api/viajes/indicadores', auth, async (req, res) => {
     const porObjetivo = {};
     viajes.forEach(v => (v.paradas || []).forEach(p => {
       const nombre = p.objetivo_nombre || 'Sin objetivo';
-      const k = p.objetivo_id ? 'id:' + p.objetivo_id : 'txt:' + normObjetivo(nombre);
-      const o = porObjetivo[k] || (porObjetivo[k] = { nombre, bateas: 0, sin_objetivo: !p.objetivo_id });
+      const k = claveObjParada(p);
+      const o = porObjetivo[k] || (porObjetivo[k] = { clave: k, nombre, bateas: 0, sin_objetivo: !p.objetivo_id });
       o.bateas += Number(p.bateas) || 0;
     }));
  
@@ -2544,7 +2588,7 @@ router.get('/api/viajes/indicadores', auth, async (req, res) => {
       if (p.objetivo_id) return;
       sinObjetivo.push({
         viaje_id: v.id,
-        idx,
+        idx: p._idx != null ? p._idx : idx,
         fecha: v.fecha,
         chofer: v.capataces ? v.capataces.nombre : null,
         texto: p.texto_original || p.objetivo_nombre || '',
@@ -2579,9 +2623,10 @@ router.get('/api/viajes/indicadores', auth, async (req, res) => {
         ...o, m3: o.bateas * M3_POR_BATEA, prom_jornada: prom(o.bateas + o.mant, o.jornadas),
       })).sort((a, b) => b.prom_jornada - a.prom_jornada),
       por_objetivo: Object.values(porObjetivo)
-        .map(o => ({ nombre: o.nombre, bateas: o.bateas, m3: o.bateas * M3_POR_BATEA, sin_objetivo: o.sin_objetivo }))
+        .map(o => ({ clave: o.clave, nombre: o.nombre, bateas: o.bateas, m3: o.bateas * M3_POR_BATEA, sin_objetivo: o.sin_objetivo }))
         .sort((a, b) => b.bateas - a.bateas),
       sin_objetivo: sinObjetivo,
+      opciones,
     });
   } catch (err) {
     console.error('viajes indicadores:', err);
