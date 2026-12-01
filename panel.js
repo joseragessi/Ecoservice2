@@ -1,4 +1,4 @@
-const PANEL_BUILD = '2026-12-01 · bateas: filtro por chofer y objetivo';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
+const PANEL_BUILD = '2026-12-03 · performance: motivo en correcciones, sin reabrir finalizadas';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
  
 // ── AUTO-ACTUALIZACIÓN (10-ago) ──────────────────────────────────────────────
 // Antes de esto, cada subida al repo obligaba a hacer Ctrl+Shift+R en cada
@@ -6796,8 +6796,15 @@ function informeMecanico(nombre){
 async function editarPuntaje(id,actual){
   const v=prompt('Puntos de esta reparación (1 punto ≈ 1 hora de taller).\nDejalo vacío para volver al análisis automático:',actual||'');
   if(v===null)return;
+  let motivo='';
+  if(String(v).trim()!==''){
+    // Motivo obligatorio (protocolo de premio): queda guardado con quién corrigió.
+    motivo=prompt('¿Por qué corregís el puntaje? (queda registrado)','');
+    if(motivo===null)return;
+    if(!motivo.trim()){toast('Sin motivo no se guarda la corrección','error');return;}
+  }
   try{
-    await api('/api/reparaciones/'+id+'/puntaje-manual',{method:'POST',body:JSON.stringify({puntos:String(v).trim()===''?null:String(v).trim()})});
+    await api('/api/reparaciones/'+id+'/puntaje-manual',{method:'POST',body:JSON.stringify({puntos:String(v).trim()===''?null:String(v).trim(),motivo:motivo.trim()})});
     toast(String(v).trim()===''?'Vuelve al puntaje analizado':'Puntaje corregido');
     repData=null;go('reparaciones');
   }catch(e){toast('No pude guardar: '+e.message,'error');}
@@ -7097,7 +7104,7 @@ async function vRepPerf(view){
     const ia=r.puntos_ia!=null?Number(r.puntos_ia):null;
     let p,extra=0,origen;const motivos=[];
     if(manual!=null){
-      p=manual;origen='manual';motivos.push('puntaje corregido a mano');
+      p=manual;origen='manual';motivos.push('puntaje corregido a mano'+(r.puntos_manual_por?' por '+r.puntos_manual_por:'')+(r.puntos_manual_motivo?': '+r.puntos_manual_motivo:''));
     }else if(ia!=null){
       p=ia;origen='ia';
       const h=r.puntos_ia_horas!=null?(Math.round(Number(r.puntos_ia_horas)*10)/10):null;
@@ -7216,7 +7223,7 @@ async function vRepPerf(view){
           const marca=l.origen==='ia'?(l.conf==='baja'?'<span title="Analizada con pocos datos">🤖⚠</span> ':'🤖 ')
             :l.origen==='manual'?'✏️ ':l.origen==='tabla'?'<span title="Todavía sin analizar: puntúa por la tabla de pesos" style="opacity:.7">📋</span> ':'';
           return `<div style="display:flex;justify-content:space-between;gap:10px;padding:4px 0;border-bottom:1px dashed var(--linea);font-size:12px">
-          <div>${marca}<b style="font-weight:600">${l.tit}</b> <span class="sub">· ${l.det}</span>${l.motivoIA?`<div class="sub" style="font-size:11px;opacity:.85;padding-left:2px">${String(l.motivoIA).replace(/</g,'&lt;')}</div>`:''}</div>
+          <div>${marca}<b style="font-weight:600">${l.tit}</b> <span class="sub">· ${String(l.det||'').replace(/</g,'&lt;')}</span>${l.motivoIA?`<div class="sub" style="font-size:11px;opacity:.85;padding-left:2px">${String(l.motivoIA).replace(/</g,'&lt;')}</div>`:''}</div>
           <b class="mono" style="color:${l.mal?'#A32D2D':'var(--brote-2)'};white-space:nowrap">${l.pts}${l.id?` <button class="btn-salir" style="padding:1px 6px;font-size:10px;font-weight:400" onclick="event.stopPropagation();editarPuntaje('${l.id}','${String(l.pts||'').replace('+','')}')" title="Corregir el puntaje a mano">✏️</button>`:''}</b></div>`;}).join('')||'<div class="sub">Sin reparaciones finalizadas en el período.</div>'}
         ${(rebotes[f.n]||[]).length?`<div class="field-l" style="margin:10px 0 4px">Rebotes que cuentan contra la calidad (este mes)</div>
           ${rebotes[f.n].map(x=>`<div class="sub" style="font-size:11.5px;padding:2px 0" onclick="event.stopPropagation()">
