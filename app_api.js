@@ -316,11 +316,15 @@ router.post('/api/app/incidencia/:id/estado', authApp('mecanico'), async (req, r
     // Verificar que la incidencia sea suya antes de tocarla
     const { data: inc, error: e0 } = await supabase
       .from('incidencias')
-      .select('id, mecanico_id, numero_unidad, tipo_equipo, equipos(nombre,tipo), capataces(nombre,telefono)')
+      .select('id, mecanico_id, estado, numero_unidad, tipo_equipo, equipos(nombre,tipo), capataces(nombre,telefono)')
       .eq('id', req.params.id).single();
     if (e0 || !inc) return res.status(404).json({ error: 'Incidencia inexistente' });
     if (String(inc.mecanico_id) !== String(req.app_user.mid)) {
       return res.status(403).json({ error: 'Esa reparación no es tuya' });
+    }
+    // Una finalizada no se reabre (protocolo de premio, 03-dic).
+    if (inc.estado === 'finalizado' && estado !== 'finalizado') {
+      return res.status(409).json({ error: 'Esta reparación ya está finalizada y no se puede reabrir. Si la máquina volvió, cargá una reparación nueva.' });
     }
     // Redundante con lo de arriba (si es suya, tiene mecánico), pero explícito:
     // ninguna reparación se cierra sin mecánico asignado. Es lo que alimenta
