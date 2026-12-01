@@ -3870,14 +3870,22 @@ router.post('/api/reparaciones/:id/puntaje', auth, async (req, res) => {
 router.post('/api/reparaciones/:id/puntaje-manual', auth, async (req, res) => {
   try {
     const v = req.body && req.body.puntos;
-    const patch = (v === null || v === '' || v === undefined)
-      ? { puntos_manual: null, puntos_manual_por: null }
-      : { puntos_manual: Math.min(PUNTOS_MAX, Math.max(0, Number(v) || 0)), puntos_manual_por: req.usuario || null };
+    // Motivo obligatorio al corregir (protocolo de premio, 03-dic): queda
+    // guardado con quién corrigió y se muestra al lado del puntaje.
+    const motivo = String((req.body && req.body.motivo) || '').trim().slice(0, 300);
+    const borra = (v === null || v === '' || v === undefined);
+    if (!borra && !motivo) return res.status(400).json({ error: 'Escribí el motivo de la corrección' });
+    const patch = borra
+      ? { puntos_manual: null, puntos_manual_por: null, puntos_manual_motivo: null }
+      : { puntos_manual: Math.min(PUNTOS_MAX, Math.max(0, Number(v) || 0)), puntos_manual_por: req.usuario || null,
+          puntos_manual_motivo: motivo };
     const { error } = await supabase.from('incidencias').update(patch).eq('id', req.params.id);
     if (error) throw error;
     res.json({ ok: true, puntos_manual: patch.puntos_manual });
   } catch (err) {
-    res.status(500).json({ error: 'No pude guardar el puntaje' });
+    res.status(500).json({ error: /puntos_manual_motivo/.test(String(err && err.message))
+      ? 'Falta la columna del motivo: corré puntaje_motivo.sql en la base del bot'
+      : 'No pude guardar el puntaje' });
   }
 });
  
@@ -4049,6 +4057,15 @@ const FECHA_ESTADO = {
 };
 router.post('/api/reparaciones/:id', auth, async (req, res) => {
   try {
+    // Una finalizada NO se reabre (protocolo de premio, 03-dic): reabrirla y
+    // cerrarla de nuevo solo corría la fecha y escondía el rebote. Si la
+    // máquina vuelve, se carga una incidencia nueva y cuenta como rebote.
+    if (req.body.estado && req.body.estado !== 'finalizado') {
+      const { data: act } = await supabase.from('incidencias').select('estado').eq('id', req.params.id).single();
+      if (act && act.estado === 'finalizado') {
+        return res.status(409).json({ error: 'Esta reparación ya está finalizada y no se puede reabrir. Si la máquina volvió, cargá una reparación nueva (cuenta como rebote).' });
+      }
+    }
     const patch = {};
     if (req.body.estado) {
       patch.estado = req.body.estado;
