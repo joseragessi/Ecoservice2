@@ -1,4 +1,4 @@
-const PANEL_BUILD = '2026-11-18 · insumos: filtros y búsqueda';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
+const PANEL_BUILD = '2026-12-01 · bateas: filtro por chofer y objetivo';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
  
 // ── AUTO-ACTUALIZACIÓN (10-ago) ──────────────────────────────────────────────
 // Antes de esto, cada subida al repo obligaba a hacer Ctrl+Shift+R en cada
@@ -2429,6 +2429,14 @@ async function combRemGuardar(){
 }
 /* ── Módulo Bateas (roll off) ── */
 let viajesDesde='', viajesHasta='';
+// Filtros de Bateas (01-dic): chofer (nombre) y objetivo (clave 'id:…' o 'txt:…')
+let viajesChofer='', viajesObj='';
+function viajesFiltrar(campo,valor){
+  if(campo==='chofer')viajesChofer=(viajesChofer===valor?'':valor);
+  else if(campo==='obj')viajesObj=(viajesObj===valor?'':valor);
+  else {viajesChofer='';viajesObj='';}
+  go('bateas');
+}
 /* ── Carga manual de un viaje ─────────────────────────────────
    El bot ya carga los viajes por WhatsApp, pero el chofer a veces no lo
    hace o hay que completar días viejos. Un viaje = una fecha + un camión
@@ -2537,11 +2545,16 @@ async function vBateas(view){
   const hoy=new Date().toISOString().slice(0,10);
   const desde=viajesDesde||new Date(Date.now()-30*86400000).toISOString().slice(0,10);
   const hasta=viajesHasta||hoy;
+  const filtrosQ=(viajesChofer?'&chofer='+encodeURIComponent(viajesChofer):'')+(viajesObj?'&objetivo='+encodeURIComponent(viajesObj):'');
   try{
     const [ind,lista]=await Promise.all([
-      api('/api/viajes/indicadores?desde='+desde+'&hasta='+hasta),
-      api('/api/viajes?desde='+desde+'&hasta='+hasta),
+      api('/api/viajes/indicadores?desde='+desde+'&hasta='+hasta+filtrosQ),
+      api('/api/viajes?desde='+desde+'&hasta='+hasta+filtrosQ),
     ]);
+    const op=ind.opciones||{choferes:[],objetivos:[]};
+    const objNom=(op.objetivos.find(o=>o.clave===viajesObj)||{}).nombre||'';
+    const escA=t=>String(t||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+    const escJ=t=>String(t||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'");
     const k=ind.kpis||{};
     const kpi=(label,val,sub)=>`<div class="kpi plain"><div class="kpi-label">${label}</div><div class="kpi-val">${val}</div><div class="kpi-sub">${sub||''}</div></div>`;
     view.innerHTML=`
@@ -2551,7 +2564,19 @@ async function vBateas(view){
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:14px">
       <span class="sub">Desde</span><input type="date" value="${desde}" onchange="viajesDesde=this.value;go('bateas')" style="padding:6px;border:1px solid var(--linea);border-radius:8px">
       <span class="sub">hasta</span><input type="date" value="${hasta}" onchange="viajesHasta=this.value;go('bateas')" style="padding:6px;border:1px solid var(--linea);border-radius:8px">
+      <span class="sub" style="margin-left:10px">Chofer</span>
+      <select onchange="viajesChofer=this.value;go('bateas')" style="padding:6px;border:1px solid ${viajesChofer?'var(--brote)':'var(--linea)'};border-radius:8px;${viajesChofer?'background:var(--brote-soft,#E8F6EE);font-weight:600':''}">
+        <option value="">Todos (${op.choferes.length})</option>
+        ${op.choferes.map(c=>`<option value="${escA(c.nombre)}" ${c.nombre===viajesChofer?'selected':''}>${escA(c.nombre)} (${c.jornadas})</option>`).join('')}
+      </select>
+      <span class="sub" style="margin-left:6px">Objetivo</span>
+      <select onchange="viajesObj=this.value;go('bateas')" style="padding:6px;border:1px solid ${viajesObj?'var(--brote)':'var(--linea)'};border-radius:8px;max-width:230px;${viajesObj?'background:var(--brote-soft,#E8F6EE);font-weight:600':''}">
+        <option value="">Todos (${op.objetivos.length})</option>
+        ${op.objetivos.map(o=>`<option value="${escA(o.clave)}" ${o.clave===viajesObj?'selected':''}>${escA(o.nombre)} (${o.bateas} bat)</option>`).join('')}
+      </select>
+      ${viajesChofer||viajesObj?`<a href="javascript:void 0" onclick="viajesFiltrar('limpiar')" class="sub" style="text-decoration:underline;margin-left:6px">limpiar filtros</a>`:''}
     </div>
+    ${viajesObj?`<div class="sub" style="font-size:11.5px;margin:-6px 0 12px">Con objetivo elegido, las bateas y puntos son solo los descargados en <b>${escA(objNom)}</b>; las jornadas son las que pasaron por ahí.</div>`:''}
     <div class="kpis" style="grid-template-columns:repeat(3,1fr);margin-bottom:12px">
       ${(function(){const m=cumplMeta(k.bateas_promedio_jornada);
         return `<div class="kpi"><div class="kpi-label">Promedio de bateas / jornada</div>
@@ -2571,7 +2596,7 @@ async function vBateas(view){
       <div class="panel"><div class="panel-title" style="margin-bottom:10px">Rendimiento por chofer <span class="sub" style="font-weight:400;font-size:11px">· bateas por jornada</span></div>
         ${(ind.por_chofer||[]).length?`<div class="tablewrap"><table><thead><tr><th>Chofer</th><th class="num">Bateas</th><th class="num">Jornadas</th><th class="num">Prom/jornada</th></tr></thead><tbody>
           ${ind.por_chofer.map(c=>{const m=cumplMeta(c.prom_jornada);
-            return `<tr><td>${c.chofer}</td><td class="num mono">${c.bateas}</td><td class="num mono">${c.jornadas}</td>
+            return `<tr style="cursor:pointer;${viajesChofer===c.chofer?'background:var(--brote-soft,#E8F6EE)':''}" title="Tocá para filtrar por este chofer" onclick="viajesFiltrar('chofer','${escA(escJ(c.chofer))}')"><td>${escA(c.chofer)}${viajesChofer===c.chofer?' ✓':''}</td><td class="num mono">${c.bateas}</td><td class="num mono">${c.jornadas}</td>
               <td class="num mono" style="color:${m.color};font-weight:700;font-size:14px">${c.prom_jornada}
                 <div class="sub" style="font-size:10px;font-weight:400">${m.pct}%</div></td></tr>`;}).join('')}
         </tbody></table></div>`:'<div class="sub" style="padding:10px 0">Sin datos en el período.</div>'}
@@ -2604,7 +2629,7 @@ async function vBateas(view){
       ${(ind.por_objetivo||[]).length?(function(){const mx=Math.max(...ind.por_objetivo.map(o=>o.bateas),1);
         // Sin cortar: antes mostraba solo los 10 primeros y los objetivos con
         // pocas bateas quedaban invisibles, como si no se hubieran contado.
-        return ind.por_objetivo.map(o=>`<div style="margin-bottom:7px"><div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:3px"><span>${o.nombre}</span><span class="mono">${o.bateas} bat · ${o.m3.toLocaleString('es-AR')} m³</span></div><div style="height:7px;background:var(--papel);border-radius:4px"><div style="width:${Math.round(o.bateas*100/mx)}%;height:100%;background:var(--brote);border-radius:4px"></div></div></div>`).join('')
+        return ind.por_objetivo.map(o=>`<div style="margin-bottom:7px;cursor:pointer" title="Tocá para filtrar por este objetivo" onclick="viajesFiltrar('obj','${escA(escJ(o.clave))}')"><div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:3px"><span>${o.nombre}</span><span class="mono">${o.bateas} bat · ${o.m3.toLocaleString('es-AR')} m³</span></div><div style="height:7px;background:var(--papel);border-radius:4px"><div style="width:${Math.round(o.bateas*100/mx)}%;height:100%;background:var(--brote);border-radius:4px"></div></div></div>`).join('')
           +`<div class="sub" style="font-size:11.5px;margin-top:9px">${ind.por_objetivo.length} objetivo${ind.por_objetivo.length===1?'':'s'} · ${ind.por_objetivo.reduce((s,o)=>s+o.bateas,0)} bateas en total</div>`;})()
         :'<div class="sub" style="padding:10px 0">Sin bateas en el período.</div>'}
     </div>
@@ -2615,7 +2640,7 @@ async function vBateas(view){
         <td>${v.capataces?v.capataces.nombre:'—'}</td>
         <td><span class="uni-chip">${v.unidades?v.unidades.patente:(v.patente_raw||'—')}</span></td>
         <td class="num mono">${v.total_bateas||0}</td>
-        <td style="font-size:12px">${(v.paradas||[]).length?(v.paradas||[]).map((p,ix)=>`<span class="uni-chip" title="Tocá para cambiar el objetivo" style="cursor:pointer;margin:0 3px 3px 0;display:inline-block;${p.objetivo_id?'':'background:var(--papel);border:1px dashed var(--linea)'}" onclick="corregirParada('${v.id}',${ix})">${(p.objetivo_nombre||'—').replace(/</g,'&lt;')} (${p.bateas})${p.objetivo_id?'':' ⚠'}</span>`).join(''):'—'}</td>
+        <td style="font-size:12px">${(v.paradas||[]).length?(v.paradas||[]).map((p,ix)=>`<span class="uni-chip" title="Tocá para cambiar el objetivo" style="cursor:pointer;margin:0 3px 3px 0;display:inline-block;${p.objetivo_id?'':'background:var(--papel);border:1px dashed var(--linea)'}" onclick="corregirParada('${v.id}',${p._idx!=null?p._idx:ix})">${(p.objetivo_nombre||'—').replace(/</g,'&lt;')} (${p.bateas})${p.objetivo_id?'':' ⚠'}</span>`).join(''):'—'}</td>
         <td><button class="btn ghost" title="${v.mantenimiento?'Ese día se le hizo mantenimiento · tocá para desmarcar':'Marcar que ese día se le hizo mantenimiento'}"
           style="padding:4px 9px;font-size:12px;${v.mantenimiento?'background:var(--diesel-soft);border-color:var(--diesel);color:var(--diesel)':'color:var(--tinta-3)'}"
           onclick="marcarMantenimiento('${v.id}',${v.mantenimiento?'false':'true'})">🔧</button></td>
