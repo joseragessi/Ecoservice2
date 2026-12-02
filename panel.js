@@ -1,4 +1,4 @@
-const PANEL_BUILD = '2026-12-03 · performance: motivo en correcciones, sin reabrir finalizadas';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
+const PANEL_BUILD = '2026-12-04 · stock: inventario de hoy (censos vencidos depurados)';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
  
 // ── AUTO-ACTUALIZACIÓN (10-ago) ──────────────────────────────────────────────
 // Antes de esto, cada subida al repo obligaba a hacer Ctrl+Shift+R en cada
@@ -3991,6 +3991,7 @@ async function vStockGeneral(view){
       const resto=Math.max(0,nums.length-MAX)+(sn-snVis);
       if(resto)h+=`<span class="sub" style="font-size:11px;margin-left:3px">+${resto}</span>`;
       h+=(f.numeros_recibidos||[]).map(p=>`<span class="uni-chip" title="prestada por ${escStk(p.desde)}" style="background:var(--azul-soft);color:var(--azul);border:1px dashed var(--azul)">${escStk(p.numero)}</span>`).join('');
+      h+=(f.numeros_en_otro||[]).map(p=>`<span class="uni-chip" title="censo viejo: figura en el censo vigente de ${escStk(p.objetivo)}" style="background:var(--papel);color:var(--tinta-3);border:1px dashed var(--rojo);text-decoration:line-through">${escStk(p.numero)}</span>`).join('');
       return h||'<span class="sub">—</span>';
     };
     const detalle=k=>{
@@ -4119,6 +4120,8 @@ async function vStockGeneral(view){
           ...(f.numeros_recibidos||[]).map(p=>`<span style="color:var(--azul)">${escStk(p.numero)} de ${escStk(p.desde)}${p.vuelve_fecha?' · vuelve '+fDM(p.vuelve_fecha):''}</span>`),
           ...(f.numeros_salieron||[]).map(p=>`<span class="sub">${escStk(p.numero)} se fue a ${escStk(p.hacia)} (${fDM(p.fecha)})</span>`),
           ...(f.numeros_llegaron||[]).map(p=>`<span class="sub">${escStk(p.numero)} vino de ${escStk(p.desde)} (${fDM(p.fecha)})</span>`),
+          // Censo vencido: lo que ya figura en el censo vigente de otro objetivo no se cuenta acá
+          ...(f.numeros_en_otro||[]).map(p=>`<span style="color:var(--rojo)" title="este censo es viejo; la máquina figura en un censo vigente de otro objetivo"><s>${escStk(p.numero)}</s> está en ${escStk(p.objetivo)} (${fDM(p.fecha)})</span>`),
         ].join(' · ');
         const nT=Number(f.en_taller)||0;
         const disp=f.disponibles==null?(Number(f.cantidad)||0):f.disponibles;
@@ -4135,7 +4138,7 @@ async function vStockGeneral(view){
           <td><div style="display:flex;gap:3px;flex-wrap:wrap;max-width:340px">${(chips+movHtml)||'<span class="sub">—</span>'}</div>${movNotas?`<div style="font-size:11px;margin-top:3px">${movNotas}</div>`:''}</td>
           <td class="sub" style="font-size:12px">${escStk(f.observacion||'')}</td>
           ${ix===0?`<td rowspan="${fs.length}" class="mono" style="font-size:11.5px;vertical-align:top">${f.periodo_vencido
-            ?`<b style="color:var(--diesel)">${fFecha(f.periodo)}</b><div style="font-size:10px;color:var(--diesel);font-weight:600;font-family:inherit">no es de este mes</div>`
+            ?`<b style="color:var(--diesel)">${fFecha(f.periodo)}</b><div style="font-size:10px;color:var(--diesel);font-weight:600;font-family:inherit">${f.censo_vencido?'censo vencido · hay que volver a censar':'no es de este mes'}</div>`
             :fFecha(f.periodo)}${f.repedido?'<div style="font-size:10px;color:var(--tinta-3);font-family:inherit">repedido, sin reconfirmar</div>':''}</td>
           <td rowspan="${fs.length}" style="vertical-align:top"><div style="display:flex;flex-direction:column;gap:5px">
             <button class="mini-btn" onclick="editarStockObjetivo('${f.objetivo_id}')" title="corregir el stock de este objetivo">✏️ Editar</button>
