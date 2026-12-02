@@ -1249,6 +1249,85 @@ router.get('/api/insumos', auth, async (req, res) => {
   }
 });
  
+// ── Acreditar insumos desde el panel (2-dic) ───────────────────
+// Logística carga un pedido "como si lo hubiera hecho el capataz": entra
+// PENDIENTE al circuito normal (Qué comprar → entrega) y se le avisa al
+// capataz por WhatsApp. Queda marcado con cargado_por.
+router.get('/api/insumos/acreditar/opciones', auth, async (req, res) => {
+  try {
+    const [o, c] = await Promise.all([
+      supabase.from('objetivos').select('id, nombre').eq('activo', true).order('nombre'),
+      supabase.from('capataces').select('id, nombre, objetivo_id').eq('activo', true).order('nombre'),
+    ]);
+    if (o.error) throw o.error;
+    if (c.error) throw c.error;
+    res.json({ objetivos: o.data || [], capataces: c.data || [] });
+  } catch (err) {
+    console.error('acreditar opciones:', err.message);
+    res.status(500).json({ error: 'No pude traer objetivos y capataces' });
+  }
+});
+
+// body: { objetivo_id, capataz_id, texto, items?, vista_previa? }
+//  vista_previa:true → solo interpreta el texto y devuelve los ítems (no guarda).
+//  Sin vista_previa → guarda con los items que vienen (ya revisados en el panel).
+router.post('/api/insumos/acreditar', auth, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const texto = String(b.texto || '').trim();
+    if (b.vista_previa) {
+      if (!texto) return res.status(400).json({ error: 'Escribí qué insumos van' });
+      const { interpretarInsumos } = require('./insumos_ia');
+      const r = await interpretarInsumos(texto, null);
+      return res.json({ items: (r.items || []).filter(i => i && String(i.item || '').trim()) });
+    }
+    const items = (Array.isArray(b.items) ? b.items : [])
+      .map(i => ({ item: String(i.item || '').trim(), cantidad: String(i.cantidad || '').trim() || null }))
+      .filter(i => i.item);
+    if (!b.objetivo_id) return res.status(400).json({ error: 'Elegí el objetivo' });
+    if (!b.capataz_id) return res.status(400).json({ error: 'Elegí el capataz' });
+    if (!items.length) return res.status(400).json({ error: 'El pedido no tiene insumos' });
+
+    const [{ data: obj }, { data: cap }] = await Promise.all([
+      supabase.from('objetivos').select('id, nombre').eq('id', b.objetivo_id).single(),
+      supabase.from('capataces').select('id, nombre, telefono').eq('id', b.capataz_id).single(),
+    ]);
+    if (!obj) return res.status(400).json({ error: 'Objetivo inexistente' });
+    if (!cap) return res.status(400).json({ error: 'Capataz inexistente' });
+
+    const { data: ped, error } = await supabase.from('pedidos_insumos').insert({
+      estado: 'pendiente',
+      capataz_id: cap.id,
+      objetivo_id: obj.id,
+      objetivo_texto: obj.nombre,
+      texto_original: texto || items.map(i => i.item + (i.cantidad ? ' ' + i.cantidad : '')).join(', '),
+      cargado_por: req.usuario || 'panel',
+    }).select('id').single();
+    if (error || !ped) throw error || new Error('sin pedido');
+    const { error: eIt } = await supabase.from('pedidos_insumos_items')
+      .insert(items.map(i => ({ pedido_id: ped.id, item: i.item, cantidad: i.cantidad })));
+    if (eIt) {
+      await supabase.from('pedidos_insumos').delete().eq('id', ped.id);
+      throw eIt;
+    }
+
+    let notificado = false;
+    if (cap.telefono) {
+      notificado = await notificarCapataz(cap.telefono,
+        `📦 *Se cargó un pedido de insumos para vos*\n\n` +
+        `📍 Objetivo: ${obj.nombre}\n\n` +
+        items.map(i => `• ${i.item}${i.cantidad ? ' — ' + i.cantidad : ''}`).join('\n') +
+        `\n\nLo cargó Logística desde el panel. Te avisamos cuando esté listo para retirar.\n\n_EcoService · Depósito_`);
+    }
+    console.log(`[insumos] acreditado ${ped.id} a ${obj.nombre} por ${req.usuario} (aviso: ${notificado})`);
+    res.json({ ok: true, id: ped.id, notificado });
+  } catch (err) {
+    console.error('acreditar insumos:', err.message || err);
+    const msg = /cargado_por/.test(String(err && err.message)) ? 'Falta correr el SQL (columna cargado_por)' : 'No pude acreditar los insumos';
+    res.status(500).json({ error: msg });
+  }
+});
+ 
 // Marcar un insumo como COMPRADO en todos los pedidos pendientes que lo piden.
 // La agrupación es por nombre normalizado (sin mayúsculas/acentos): "Guantes"
 // y "guantes " son el mismo ítem. body: { item, comprado:true|false }
