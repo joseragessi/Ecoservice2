@@ -296,7 +296,8 @@ async function iniciarStock(telefono, resto) {
              `\n\n¿Está bien? Respondé *sí* para confirmarlo.\n` +
              `Si algo cambió, decímelo en criollo:\n` +
              `_agregá 2 motosierras la 12 y la 15_\n` +
-             `_la 21 no está_ (queda registrada como faltante)`;
+             `_la 21 no está_ (queda registrada como faltante)` +
+             await revisarRepetidos(sesiones[tel]);
     }
     sesiones[tel] = { paso: 'esperando_listado', capataz };
     return `Dale *${nombre}*, mandame el listado de maquinaria de tu objetivo ` +
@@ -396,6 +397,128 @@ async function registrarFaltantes(sesion, censoId, faltantes) {
   }
 }
 
+// ── Máquinas repetidas (2-dic) ────────────────────────────────
+// Antes de confirmar, el bot revisa el listado: (1) un número anotado dos
+// veces en el mismo censo y (2) un número que ya figura en el censo VIGENTE
+// de otro objetivo (este mes o el anterior), del mismo tipo de máquina.
+// NO bloquea (la que está mal puede ser la del otro objetivo): avisa al
+// capataz y, si confirma igual, a administración.
+function famEquipo(t) {
+  const x = String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  if (x.includes('guada')) return 'motoguadana';
+  if (x.includes('sierra')) return 'motosierra';
+  if (x.includes('sopla')) return 'sopladora';
+  if (x.includes('cerco')) return 'cortacerco';
+  if (x.includes('bater')) return 'bateria';
+  if (x.includes('exten') || x.includes('pert') || x.includes('podad')) return 'extensible';
+  return x.replace(/[^a-z0-9]/g, '');
+}
+// "N° 038" = "38": se comparan sin ceros a la izquierda ni símbolos.
+function normNumero(n) {
+  const s = String(n || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return /^\d+$/.test(s) ? String(Number(s)) : s;
+}
+function numeroVago(n) {
+  const s = normNumero(n);
+  return !s || ['sn', 'sinnumero', 'sinnum', 'nn', 'na'].includes(s);
+}
+function periodoAnterior(p) {
+  const [a, m] = String(p).split('-').map(Number);
+  return m === 1 ? `${a - 1}-12` : `${a}-${String(m - 1).padStart(2, '0')}`;
+}
+function fechaCorta(iso) {
+  try { return new Date(iso).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', timeZone: 'America/Argentina/Cordoba' }); }
+  catch (e) { return ''; }
+}
+
+/** Repetidos dentro del mismo listado. Lógica pura (para el harness). */
+function repetidosInternos(items) {
+  const c = {};
+  (items || []).forEach(i => (i.numeros || []).forEach(n => {
+    if (numeroVago(n)) return;
+    const k = famEquipo(i.tipo) + '|' + normNumero(n);
+    if (!c[k]) c[k] = { tipo: i.tipo, numero: String(n).trim(), veces: 0 };
+    c[k].veces++;
+  }));
+  return Object.values(c).filter(x => x.veces > 1);
+}
+
+/** Cruza contra los censos de los OTROS objetivos. `otros` = [{objetivo, fecha, items:[{tipo, numeros}]}]. Pura. */
+function repetidosEnOtros(items, otros) {
+  const donde = {};
+  (otros || []).forEach(o => (o.items || []).forEach(i => (i.numeros || []).forEach(n => {
+    if (numeroVago(n)) return;
+    const k = famEquipo(i.tipo) + '|' + normNumero(n);
+    (donde[k] = donde[k] || []).push({ objetivo: o.objetivo, fecha: o.fecha });
+  })));
+  const out = [], visto = new Set();
+  (items || []).forEach(i => (i.numeros || []).forEach(n => {
+    if (numeroVago(n)) return;
+    const k = famEquipo(i.tipo) + '|' + normNumero(n);
+    if (visto.has(k) || !donde[k]) return;
+    visto.add(k);
+    out.push({ tipo: i.tipo, numero: String(n).trim(), en: donde[k] });
+  }));
+  return out;
+}
+
+async function censosVigentesDeOtros(objetivoId) {
+  const act = periodoActual();
+  const { data, error } = await supabase.from('censos_stock')
+    .select('objetivo_id, periodo, respondido_at, objetivos(nombre), censos_stock_items(tipo_equipo, numeros)')
+    .eq('estado', 'respondido').in('periodo', [act, periodoAnterior(act)]);
+  if (error) throw error;
+  const ult = {};   // el último censo de cada objetivo
+  (data || []).forEach(c => {
+    if (!c.objetivo_id || String(c.objetivo_id) === String(objetivoId)) return;
+    const prev = ult[c.objetivo_id];
+    if (!prev || String(c.respondido_at || '') > String(prev.respondido_at || '')) ult[c.objetivo_id] = c;
+  });
+  return Object.values(ult).map(c => ({
+    objetivo: c.objetivos ? c.objetivos.nombre : 'otro objetivo',
+    fecha: c.respondido_at,
+    items: (c.censos_stock_items || []).map(i => ({ tipo: i.tipo_equipo, numeros: i.numeros || [] })),
+  }));
+}
+
+/** Calcula los repetidos, los deja en la sesión y devuelve el texto de aviso ('' si no hay). */
+async function revisarRepetidos(sesion) {
+  sesion.repetidos = null;
+  try {
+    const internos = repetidosInternos(sesion.items);
+    const otros = repetidosEnOtros(sesion.items, await censosVigentesDeOtros(sesion.capataz.objetivo_id));
+    if (!internos.length && !otros.length) return '';
+    sesion.repetidos = { internos, otros };
+    return textoRepetidos(sesion.repetidos);
+  } catch (e) {
+    console.error('[stock] no pude revisar repetidos:', e.message);
+    return '';   // el control no puede frenar el censo
+  }
+}
+function textoRepetidos(r) {
+  const l = [];
+  r.internos.forEach(x => l.push(`  • ${x.tipo} *N° ${x.numero}* está anotada ${x.veces} veces en tu listado.`));
+  r.otros.forEach(x => l.push(`  • ${x.tipo} *N° ${x.numero}* ya figura en *${x.en.map(e => e.objetivo + (e.fecha ? ' (censo del ' + fechaCorta(e.fecha) + ')' : '')).join(', ')}*.`));
+  return `\n\n⚠️ *Revisá estas máquinas:*\n${l.join('\n')}\n` +
+    `Si alguna está mal, corregila (ej: _la 218 no está, es la 219_). Si está bien así, respondé *sí* y le aviso a Logística.`;
+}
+async function avisarRepetidos(sesion) {
+  const r = sesion.repetidos;
+  if (!r || (!r.internos.length && !r.otros.length)) return;
+  const obj = sesion.capataz.objetivo_nombre || 'sin objetivo';
+  const cuerpo = textoRepetidos(r).split('\nSi alguna')[0].replace(/^\n\n⚠️ \*Revisá estas máquinas:\*\n/, '');
+  const cuerpoAdmin = cuerpo.replace(/en tu listado/g, 'en el listado');
+  console.log(`[stock] ⚠ REPETIDAS en ${obj} (${sesion.capataz.nombre}) — confirmó igual:\n${cuerpo}`);
+  const admin = process.env.STOCK_ADMIN_TEL;
+  if (!admin) return;
+  try {
+    const { notificarCapataz } = require('./notificar');
+    await notificarCapataz(admin,
+      `🔁 *Máquinas repetidas en un censo*\n\n📍 ${obj} · ${sesion.capataz.nombre}\nConfirmó el censo con:\n${cuerpoAdmin}\n\n` +
+      `Revisá cuál de los dos objetivos la tiene de verdad. Detalle en el panel → Stock → General.`);
+  } catch (e) { console.error('[stock] no pude avisar repetidos:', e.message); }
+}
+
 /** Interpreta el listado y pasa a confirmación. */
 async function procesarListadoTexto(tel, capataz, texto) {
   let interpretado;
@@ -421,7 +544,8 @@ async function procesarListadoTexto(tel, capataz, texto) {
   };
 
   const nombre = capataz.nombre.split(' ')[0];
-  return `Entendí esto, *${nombre}*:\n\n${pedirConfirmacion(sesiones[tel])}`;
+  const aviso = await revisarRepetidos(sesiones[tel]);
+  return `Entendí esto, *${nombre}*:\n\n${pedirConfirmacion(sesiones[tel])}${aviso}`;
 }
 
 // ── Continuación de la conversación ───────────────────────────
@@ -462,6 +586,7 @@ async function continuarStock(telefono, mensaje) {
       if (censo && sesion.faltantesPend && sesion.faltantesPend.length) {
         await registrarFaltantes(sesion, censo.id, sesion.faltantesPend);
       }
+      if (censo) await avisarRepetidos(sesion);
       delete sesiones[tel];
       if (!censo) return '⚠️ No pude guardar el stock. Avisá a administración.';
       return `✅ Stock registrado, *${nombre}*. Gracias.` +
@@ -502,13 +627,14 @@ async function continuarStock(telefono, mensaje) {
     sesion.items = actualizado.items;
     sesion.faltantesPend = faltantes;
 
+    const avisoRep = await revisarRepetidos(sesion);
     if (faltantes.length) {
       const lista = faltantes.map(f => f.numero ? `${f.tipo} *N° ${f.numero}*` : `${f.tipo} (${f.detalle})`).join(', ');
       return `Actualicé el listado.\n\n⚠️ Respecto de la vez pasada falta: ${lista}. ` +
-             `Queda registrado como faltante y le aviso a administración.\n\n${pedirConfirmacion(sesion)}`;
+             `Queda registrado como faltante y le aviso a administración.\n\n${pedirConfirmacion(sesion)}${avisoRep}`;
     }
 
-    return `Actualicé el listado:\n\n${pedirConfirmacion(sesion)}`;
+    return `Actualicé el listado:\n\n${pedirConfirmacion(sesion)}${avisoRep}`;
   }
 
   return null;
@@ -576,4 +702,5 @@ module.exports = {
   tieneSesionActiva, periodoActual, tienePedidoPendiente,
   // Para el harness: lógica pura, sin sesión.
   _listado: listado, _contarTaller: contarTaller, _esListadoCompleto: esListadoCompleto, _detectarFaltantes: detectarFaltantes,
+  _repetidosInternos: repetidosInternos, _repetidosEnOtros: repetidosEnOtros, _textoRepetidos: textoRepetidos,
 };
