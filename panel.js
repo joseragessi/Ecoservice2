@@ -1454,16 +1454,16 @@ function insRender(view){
     </div>`;
 }
 /* ── Acreditar insumos a un objetivo (2-dic) ──────────────────
-   Logística carga un pedido como si lo hubiera escrito el capataz: se
-   escribe en texto libre, la IA lo separa en ítems (igual que el bot), se
-   revisa y entra PENDIENTE al circuito normal. Al capataz le llega aviso. */
+   Logística carga un pedido como si lo hubiera hecho el capataz: ítem por
+   ítem con su cantidad. Entra PENDIENTE al circuito normal (Qué comprar →
+   entrega) y al capataz le llega aviso por WhatsApp. */
 let acrOpc=null, acr=null;
 async function acrNuevo(){
   if(!acrOpc){
     try{acrOpc=await api('/api/insumos/acreditar/opciones');}
     catch(e){return alert('No pude traer objetivos y capataces: '+(e.message||''));}
   }
-  acr={objetivo_id:'',capataz_id:'',texto:'',items:null,enviando:false};
+  acr={objetivo_id:'',capataz_id:'',items:[{item:'',cantidad:''},{item:'',cantidad:''},{item:'',cantidad:''}],enviando:false};
   acrPintar();
 }
 function acrCapsDe(oid){return (acrOpc.capataces||[]).filter(c=>String(c.objetivo_id)===String(oid));}
@@ -1473,14 +1473,21 @@ function acrObj(oid){
   acrPintar();
 }
 function acrCapturar(){
-  const t=document.getElementById('acr-texto');if(t)acr.texto=t.value;
   const c=document.getElementById('acr-cap');if(c)acr.capataz_id=c.value;
-  if(acr.items)document.querySelectorAll('[data-acr-ix]').forEach(r=>{
+  document.querySelectorAll('[data-acr-ix]').forEach(r=>{
     const i=acr.items[+r.dataset.acrIx];if(!i)return;
     i.item=r.querySelector('.acr-it').value;i.cantidad=r.querySelector('.acr-cant').value;});
 }
+// Sugerencias: insumos que ya se pidieron antes (los más pedidos primero)
+function acrSugerencias(){
+  const c={};
+  (typeof insRaw!=='undefined'&&Array.isArray(insRaw)?insRaw:[]).forEach(p=>(p.pedidos_insumos_items||[]).forEach(i=>{
+    const t=String(i.item||'').trim();if(t)c[t.toLowerCase()]=c[t.toLowerCase()]||{t,n:0},c[t.toLowerCase()].n++;}));
+  return Object.values(c).sort((a,b)=>b.n-a.n).slice(0,300).map(x=>x.t);
+}
 function acrPintar(){
   const inp='width:100%;padding:8px 10px;border:1px solid var(--linea);border-radius:8px;font-family:inherit;font-size:13.5px;box-sizing:border-box';
+  const lbl='font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--tinta-3);font-weight:700';
   const caps=acr.objetivo_id?acrCapsDe(acr.objetivo_id):[];
   const otros=(acrOpc.capataces||[]).filter(c=>!caps.some(x=>x.id===c.id));
   document.getElementById('mm-titulo').textContent='Acreditar insumos a un objetivo';
@@ -1499,49 +1506,35 @@ function acrPintar(){
           <optgroup label="${caps.length?'Otros':'Todos'}">${otros.map(c=>`<option value="${c.id}" ${String(acr.capataz_id)===String(c.id)?'selected':''}>${escStk(c.nombre)}</option>`).join('')}</optgroup>
         </select></div>
     </div>
-    <div class="mm-field"><label>Qué insumos · escribilo como lo haría el capataz</label>
-      <textarea id="acr-texto" rows="3" style="${inp};resize:vertical" placeholder="ej: 2 rollos de tanza, 20 lts de nafta, 50 bolsas y 6 pares de guantes">${escStk(acr.texto)}</textarea></div>
-    ${acr.items?`
-      <div class="mm-field" style="margin-bottom:4px"><label>Así queda el pedido · podés corregirlo</label></div>
-      <div style="max-height:34vh;overflow-y:auto">
-      ${acr.items.map((i,ix)=>`<div data-acr-ix="${ix}" style="display:grid;grid-template-columns:1fr 110px 30px;gap:6px;margin-bottom:6px;align-items:center">
-        <input class="acr-it" value="${escStk(i.item||'')}" placeholder="Insumo" style="${inp}">
-        <input class="acr-cant" value="${escStk(i.cantidad||'')}" placeholder="cantidad" style="${inp}">
-        <button class="btn-salir" style="padding:5px 0;color:var(--rojo)" onclick="acrCapturar();acr.items.splice(${ix},1);acrPintar()">✕</button></div>`).join('')}
-      </div>
-      <button class="btn-salir" style="padding:5px 10px;font-size:12px" onclick="acrCapturar();acr.items.push({item:'',cantidad:''});acrPintar()">＋ Agregar insumo</button>`:''}
+    <div style="display:grid;grid-template-columns:1fr 120px 30px;gap:6px;margin:4px 0 4px">
+      <span style="${lbl}">Insumo *</span><span style="${lbl}">Cantidad</span><span></span></div>
+    <div style="max-height:40vh;overflow-y:auto">
+    ${acr.items.map((i,ix)=>`<div data-acr-ix="${ix}" style="display:grid;grid-template-columns:1fr 120px 30px;gap:6px;margin-bottom:6px;align-items:center">
+      <input class="acr-it" list="acr-sug" value="${escStk(i.item||'')}" placeholder="ej: tanza 3 mm" style="${inp}">
+      <input class="acr-cant" value="${escStk(i.cantidad||'')}" placeholder="ej: 2 rollos" style="${inp}">
+      <button class="btn-salir" style="padding:5px 0;color:var(--rojo)" title="sacar" onclick="acrCapturar();acr.items.splice(${ix},1);if(!acr.items.length)acr.items.push({item:'',cantidad:''});acrPintar()">✕</button></div>`).join('')}
+    </div>
+    <datalist id="acr-sug">${acrSugerencias().map(t=>`<option value="${escStk(t)}">`).join('')}</datalist>
+    <button class="btn-salir" style="padding:5px 10px;font-size:12px" onclick="acrCapturar();acr.items.push({item:'',cantidad:''});acrPintar();setTimeout(()=>{const l=document.querySelectorAll('.acr-it');l[l.length-1]&&l[l.length-1].focus();},0)">＋ Agregar insumo</button>
     <div class="modal-acciones">
       <button class="btn-salir" onclick="cerrarMaestro();acr=null">Cancelar</button>
-      ${acr.items
-        ?`<button class="btn-salir" onclick="acrInterpretar()">↻ Volver a leer el texto</button><button class="btn" ${acr.enviando?'disabled':''} onclick="acrGuardar()">${acr.enviando?'Acreditando…':'Acreditar y avisar'}</button>`
-        :`<button class="btn" ${acr.enviando?'disabled':''} onclick="acrInterpretar()">${acr.enviando?'Leyendo…':'Ver cómo queda →'}</button>`}
+      <button class="btn" ${acr.enviando?'disabled':''} onclick="acrGuardar()">${acr.enviando?'Acreditando…':'Acreditar y avisar'}</button>
     </div>`;
   document.getElementById('mm-acciones').style.display='none';
   document.getElementById('mm-bg').classList.add('abierto');
-}
-async function acrInterpretar(){
-  acrCapturar();
-  if(!String(acr.texto||'').trim())return alert('Escribí qué insumos van.');
-  acr.enviando=true;acrPintar();
-  try{
-    const r=await api('/api/insumos/acreditar',{method:'POST',body:JSON.stringify({texto:acr.texto,vista_previa:true})});
-    acr.items=(r.items||[]).map(i=>({item:i.item||'',cantidad:i.cantidad||''}));
-    if(!acr.items.length)acr.items=[{item:'',cantidad:''}];
-  }catch(e){alert('No pude leer el pedido: '+(e.message||''));}
-  acr.enviando=false;acrPintar();
 }
 async function acrGuardar(){
   acrCapturar();
   if(!acr.objetivo_id)return alert('Elegí el objetivo.');
   if(!acr.capataz_id)return alert('Elegí el capataz.');
-  const items=(acr.items||[]).filter(i=>String(i.item||'').trim());
-  if(!items.length)return alert('El pedido no tiene insumos.');
+  const items=acr.items.map(i=>({item:String(i.item||'').trim(),cantidad:String(i.cantidad||'').trim()})).filter(i=>i.item);
+  if(!items.length)return alert('Cargá al menos un insumo.');
   acr.enviando=true;acrPintar();
   try{
-    const r=await api('/api/insumos/acreditar',{method:'POST',body:JSON.stringify({objetivo_id:acr.objetivo_id,capataz_id:acr.capataz_id,texto:acr.texto,items})});
+    const r=await api('/api/insumos/acreditar',{method:'POST',body:JSON.stringify({objetivo_id:acr.objetivo_id,capataz_id:acr.capataz_id,items})});
     cerrarMaestro();acr=null;
-    if(!r.notificado)alert('Pedido cargado. Ojo: el aviso por WhatsApp no salió (el capataz no le escribió al bot en las últimas 24 hs o no tiene teléfono).');
     toast('Pedido acreditado y cargado como pendiente');
+    if(!r.notificado)alert('Pedido cargado. Ojo: el aviso por WhatsApp no salió (el capataz no le escribió al bot en las últimas 24 hs o no tiene teléfono).');
     insTab='resumen';vInsumos(document.getElementById('view'));
   }catch(e){acr.enviando=false;acrPintar();alert('No pude acreditar: '+(e.message||''));}
 }
