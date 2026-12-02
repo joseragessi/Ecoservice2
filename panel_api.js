@@ -8398,8 +8398,8 @@ function numVago(v) {
    coloques en el último mes". Un censo VIGENTE es del mes en curso o del
    anterior. El de un objetivo que no censa hace más tiempo (Depósito tenía
    el de agosto) sigue mostrándose, pero cada máquina numerada que figura en
-   un censo vigente de OTRO objetivo se saca de ahí: se fue y la lista vieja
-   nunca se actualizó. Se compara por tipo canónico + número, así la
+   un censo vigente de OTRO objetivo (o en uno viejo pero más nuevo) se saca
+   de ahí: se fue y la lista vieja nunca se actualizó. Se compara por tipo canónico + número, así la
    motoguadaña 23 no se confunde con la motosierra 23. Lo sin número no se
    puede verificar y queda. */
 function periodoAnterior(p) {
@@ -8409,16 +8409,17 @@ function periodoAnterior(p) {
 function depurarCensosVencidos(filas) {
   const minimo = periodoAnterior(periodoStockActual());
   const tipoK = t => EQC.norm(EQC.separarMarca(t).tipo) || String(t || '').trim().toLowerCase();
-  const vigentes = {};
+  // Por cada número, todos los objetivos que lo declaran (con la fecha del censo).
+  // 03-dic: entre dos censos VIEJOS también gana el más nuevo (la 218 estaba en
+  // Caminos Francios, septiembre, y en Depósito, agosto: quedaba en los dos).
+  const donde = {};
   filas.forEach(f => {
-    if (f.sin_censo || !f.periodo || f.periodo < minimo) return;
+    if (f.sin_censo || !f.periodo) return;
     (f.numeros || []).forEach(n => {
       if (numVago(n)) return;
       const k = tipoK(f.tipo) + '|' + normNum(n);
-      const prev = vigentes[k];
-      if (!prev || String(f.respondido_at || '') > String(prev.fecha || '')) {
-        vigentes[k] = { objetivo: f.objetivo, objetivo_id: f.objetivo_id, fecha: f.respondido_at };
-      }
+      (donde[k] = donde[k] || []).push({ objetivo: f.objetivo, objetivo_id: f.objetivo_id,
+        fecha: f.respondido_at, vigente: f.periodo >= minimo });
     });
   });
   filas.forEach(f => {
@@ -8426,8 +8427,12 @@ function depurarCensosVencidos(filas) {
     f.censo_vencido = true;
     const quedan = [], fuera = [];
     (f.numeros || []).forEach(n => {
-      const v = numVago(n) ? null : vigentes[tipoK(f.tipo) + '|' + normNum(n)];
-      if (v && v.objetivo_id !== f.objetivo_id) fuera.push({ numero: n, objetivo: v.objetivo, fecha: v.fecha });
+      const k = numVago(n) ? null : tipoK(f.tipo) + '|' + normNum(n);
+      // Otro objetivo con censo vigente, o con un censo viejo pero MÁS NUEVO que este
+      const otros = k ? (donde[k] || []).filter(d => d.objetivo_id !== f.objetivo_id
+        && (d.vigente || String(d.fecha || '') > String(f.respondido_at || ''))) : [];
+      const v = otros.sort((x, y) => String(y.fecha || '').localeCompare(String(x.fecha || '')))[0];
+      if (v) fuera.push({ numero: n, objetivo: v.objetivo, fecha: v.fecha });
       else quedan.push(n);
     });
     if (fuera.length) {
