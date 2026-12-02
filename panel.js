@@ -1,4 +1,4 @@
-const PANEL_BUILD = '2026-12-04 · stock: inventario de hoy (censos vencidos depurados)';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
+const PANEL_BUILD = '2026-12-04b · stock: inventario de hoy, cada máquina una vez';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
  
 // ── AUTO-ACTUALIZACIÓN (10-ago) ──────────────────────────────────────────────
 // Antes de esto, cada subida al repo obligaba a hacer Ctrl+Shift+R en cada
@@ -3849,7 +3849,14 @@ async function vStockGeneral(view){
       const qs=[];
       if(stkMes)qs.push('periodo='+stkMes);
       if(stkComp)qs.push('comparar='+stkComp);
-      stkGen=await api('/api/stock/general'+(qs.length?'?'+qs.join('&'):''));stkGen.__t=Date.now();}
+      stkGen=await api('/api/stock/general'+(qs.length?'?'+qs.join('&'):''));stkGen.__t=Date.now();
+      // Inventario de hoy (03-dic, José: "quiero ver el inventario real, no
+      // censo contra censo"): una máquina figura UNA vez, donde está. Lo que
+      // el servidor sacó de un censo viejo no se muestra, y una fila vieja
+      // que quedó en cero desaparece.
+      if(stkGen&&Array.isArray(stkGen.filas))stkGen.filas=stkGen.filas
+        .map(f=>f.numeros_en_otro?{...f,numeros_en_otro:[]}:f)
+        .filter(f=>!(f.censo_vencido&&!(Number(f.cantidad)>0)));}
     catch(e){view.innerHTML=tabsStk()+`<div class="cargando-v">${escStk(e.message||'No pude cargar')}</div>`;return;}
     // El padrón para linkear cada número a su ficha (si falla, sin links).
     // OJO: /api/maquinas devuelve {maquinas, objetivos}, no un array.
