@@ -8394,6 +8394,50 @@ function numVago(v) {
   return !n || n === 'SN' || n === 'SIN' || n === 'SINNUMERO' || n === '0' || /^[-–—]+$/.test(n);
 }
  
+/* INVENTARIO REAL DE HOY (02-dic, José): "si es de agosto no me lo
+   coloques en el último mes". Un censo VIGENTE es del mes en curso o del
+   anterior. El de un objetivo que no censa hace más tiempo (Depósito tenía
+   el de agosto) sigue mostrándose, pero cada máquina numerada que figura en
+   un censo vigente de OTRO objetivo se saca de ahí: se fue y la lista vieja
+   nunca se actualizó. Se compara por tipo canónico + número, así la
+   motoguadaña 23 no se confunde con la motosierra 23. Lo sin número no se
+   puede verificar y queda. */
+function periodoAnterior(p) {
+  const [a, m] = String(p).split('-').map(Number);
+  return m === 1 ? `${a - 1}-12` : `${a}-${String(m - 1).padStart(2, '0')}`;
+}
+function depurarCensosVencidos(filas) {
+  const minimo = periodoAnterior(periodoStockActual());
+  const tipoK = t => EQC.norm(EQC.separarMarca(t).tipo) || String(t || '').trim().toLowerCase();
+  const vigentes = {};
+  filas.forEach(f => {
+    if (f.sin_censo || !f.periodo || f.periodo < minimo) return;
+    (f.numeros || []).forEach(n => {
+      if (numVago(n)) return;
+      const k = tipoK(f.tipo) + '|' + normNum(n);
+      const prev = vigentes[k];
+      if (!prev || String(f.respondido_at || '') > String(prev.fecha || '')) {
+        vigentes[k] = { objetivo: f.objetivo, objetivo_id: f.objetivo_id, fecha: f.respondido_at };
+      }
+    });
+  });
+  filas.forEach(f => {
+    if (f.sin_censo || !f.periodo || f.periodo >= minimo) return;
+    f.censo_vencido = true;
+    const quedan = [], fuera = [];
+    (f.numeros || []).forEach(n => {
+      const v = numVago(n) ? null : vigentes[tipoK(f.tipo) + '|' + normNum(n)];
+      if (v && v.objetivo_id !== f.objetivo_id) fuera.push({ numero: n, objetivo: v.objetivo, fecha: v.fecha });
+      else quedan.push(n);
+    });
+    if (fuera.length) {
+      f.numeros = quedan;
+      f.cantidad = Math.max(0, (Number(f.cantidad) || 0) - fuera.length);
+      f.numeros_en_otro = fuera;
+    }
+  });
+}
+
 function cruzarTaller(filas, incidencias) {
   // Reparaciones abiertas agrupadas por objetivo.
   const porObj = new Map();
@@ -8580,6 +8624,7 @@ router.get('/api/stock/general', auth, async (req, res) => {
     // Movimientos (09-oct): como el taller, es información de HOY, así que
     // solo se aplica a la vista actual (sin mes o el mes en curso).
     const aplicarMovs = !periodoPedido || periodoPedido === periodoStockActual();
+    if (aplicarMovs) depurarCensosVencidos(filas);
     const movsVig = aplicarMovs && !movsMaq.error ? (movsMaq.data || []) : [];
     const nombreObjMov = {}; (objs.data || []).forEach(o => { nombreObjMov[o.id] = o.nombre; });
     const MOVM = require('./movimientos_maquinas');
