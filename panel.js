@@ -1,4 +1,4 @@
-const PANEL_BUILD = '2026-12-04b · stock: inventario de hoy, cada máquina una vez';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
+const PANEL_BUILD = '2026-12-02c · insumos: acreditar a un objetivo';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
  
 // ── AUTO-ACTUALIZACIÓN (10-ago) ──────────────────────────────────────────────
 // Antes de esto, cada subida al repo obligaba a hacer Ctrl+Shift+R en cada
@@ -1412,7 +1412,8 @@ function insRender(view){
     return out;};
   view.innerHTML=`
     <div class="view-head"><div><div class="view-title">Pedidos de insumos</div>
-      <div class="view-desc">Del pedido del capataz por WhatsApp hasta la entrega en depósito</div></div></div>
+      <div class="view-desc">Del pedido del capataz por WhatsApp hasta la entrega en depósito</div></div>
+      <button class="btn" onclick="acrNuevo()">＋ Acreditar insumos</button></div>
     ${tabsIns()}
     <div class="panel" style="padding:12px 14px;margin-bottom:12px">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
@@ -1444,13 +1445,105 @@ function insRender(view){
           const items=itemsDe(p);
           const pt=puntualidadInsumo(p);
           return `<tr onclick="selInsumo(${ix})" data-ix="${ix}">
-            <td><div style="font-weight:600">${marca(objDe(p))}</div><div class="sub">${marca(capDe(p))}</div></td>
+            <td><div style="font-weight:600">${marca(objDe(p))}</div><div class="sub">${marca(capDe(p))}</div>${p.cargado_por?'<div style="margin-top:3px"><span title="Lo cargó '+escStk(p.cargado_por)+' desde el panel" style="display:inline-block;font-size:10.5px;font-weight:700;border-radius:6px;padding:1px 7px;background:#E8F0FA;color:#3B6FC4">cargado en panel</span></div>':''}</td>
             <td>${items?marca(items):'—'}</td>
             <td class="mono" style="font-size:12px">${fechaAR(p.created_at)}</td>
             <td>${p.estado==='cancelado'?'<span class="badge b-red">cancelado</span>':railEstado(idx,2,false)+'<div class="sub mono" style="margin-top:5px">'+(p.estado==='entregado'?(p.entrega_completa===false?'<span style="color:var(--diesel);font-weight:600">⚠ Entregado con faltantes</span>':'<span style="color:var(--brote-2);font-weight:600">✓ Entregado completo</span>'):'Pendiente')+(pt?' · <span style="color:'+pt.color+';font-weight:600">'+pt.texto+'</span>':'')+'</div>'}</td></tr>`;}).join('')
           :'<tr><td colspan="4"><div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/></svg><div>No hay pedidos con estos filtros.</div></div></td></tr>'}</tbody></table></div>
       <div class="side" id="ins-side"><div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/></svg><div>Elegí un pedido<br>para ver el detalle</div></div></div>
     </div>`;
+}
+/* ── Acreditar insumos a un objetivo (2-dic) ──────────────────
+   Logística carga un pedido como si lo hubiera escrito el capataz: se
+   escribe en texto libre, la IA lo separa en ítems (igual que el bot), se
+   revisa y entra PENDIENTE al circuito normal. Al capataz le llega aviso. */
+let acrOpc=null, acr=null;
+async function acrNuevo(){
+  if(!acrOpc){
+    try{acrOpc=await api('/api/insumos/acreditar/opciones');}
+    catch(e){return alert('No pude traer objetivos y capataces: '+(e.message||''));}
+  }
+  acr={objetivo_id:'',capataz_id:'',texto:'',items:null,enviando:false};
+  acrPintar();
+}
+function acrCapsDe(oid){return (acrOpc.capataces||[]).filter(c=>String(c.objetivo_id)===String(oid));}
+function acrObj(oid){
+  acrCapturar();acr.objetivo_id=oid;
+  const cs=acrCapsDe(oid);acr.capataz_id=cs.length?cs[0].id:'';
+  acrPintar();
+}
+function acrCapturar(){
+  const t=document.getElementById('acr-texto');if(t)acr.texto=t.value;
+  const c=document.getElementById('acr-cap');if(c)acr.capataz_id=c.value;
+  if(acr.items)document.querySelectorAll('[data-acr-ix]').forEach(r=>{
+    const i=acr.items[+r.dataset.acrIx];if(!i)return;
+    i.item=r.querySelector('.acr-it').value;i.cantidad=r.querySelector('.acr-cant').value;});
+}
+function acrPintar(){
+  const inp='width:100%;padding:8px 10px;border:1px solid var(--linea);border-radius:8px;font-family:inherit;font-size:13.5px;box-sizing:border-box';
+  const caps=acr.objetivo_id?acrCapsDe(acr.objetivo_id):[];
+  const otros=(acrOpc.capataces||[]).filter(c=>!caps.some(x=>x.id===c.id));
+  document.getElementById('mm-titulo').textContent='Acreditar insumos a un objetivo';
+  document.getElementById('mm-campos').innerHTML=`
+    <div class="sub" style="font-size:12px;margin-bottom:10px">Entra como un pedido más del capataz: <b>pendiente</b>, pasa por Qué comprar y se entrega como siempre. Al capataz le llega un aviso por WhatsApp.</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <div class="mm-field"><label>Objetivo *</label>
+        <select style="${inp}" onchange="acrObj(this.value)">
+          <option value="">— elegí —</option>
+          ${(acrOpc.objetivos||[]).map(o=>`<option value="${o.id}" ${String(acr.objetivo_id)===String(o.id)?'selected':''}>${escStk(o.nombre)}</option>`).join('')}
+        </select></div>
+      <div class="mm-field"><label>Capataz (recibe el aviso) *</label>
+        <select id="acr-cap" style="${inp}" onchange="acr.capataz_id=this.value">
+          <option value="">— elegí —</option>
+          ${caps.length?`<optgroup label="Del objetivo">${caps.map(c=>`<option value="${c.id}" ${String(acr.capataz_id)===String(c.id)?'selected':''}>${escStk(c.nombre)}</option>`).join('')}</optgroup>`:''}
+          <optgroup label="${caps.length?'Otros':'Todos'}">${otros.map(c=>`<option value="${c.id}" ${String(acr.capataz_id)===String(c.id)?'selected':''}>${escStk(c.nombre)}</option>`).join('')}</optgroup>
+        </select></div>
+    </div>
+    <div class="mm-field"><label>Qué insumos · escribilo como lo haría el capataz</label>
+      <textarea id="acr-texto" rows="3" style="${inp};resize:vertical" placeholder="ej: 2 rollos de tanza, 20 lts de nafta, 50 bolsas y 6 pares de guantes">${escStk(acr.texto)}</textarea></div>
+    ${acr.items?`
+      <div class="mm-field" style="margin-bottom:4px"><label>Así queda el pedido · podés corregirlo</label></div>
+      <div style="max-height:34vh;overflow-y:auto">
+      ${acr.items.map((i,ix)=>`<div data-acr-ix="${ix}" style="display:grid;grid-template-columns:1fr 110px 30px;gap:6px;margin-bottom:6px;align-items:center">
+        <input class="acr-it" value="${escStk(i.item||'')}" placeholder="Insumo" style="${inp}">
+        <input class="acr-cant" value="${escStk(i.cantidad||'')}" placeholder="cantidad" style="${inp}">
+        <button class="btn-salir" style="padding:5px 0;color:var(--rojo)" onclick="acrCapturar();acr.items.splice(${ix},1);acrPintar()">✕</button></div>`).join('')}
+      </div>
+      <button class="btn-salir" style="padding:5px 10px;font-size:12px" onclick="acrCapturar();acr.items.push({item:'',cantidad:''});acrPintar()">＋ Agregar insumo</button>`:''}
+    <div class="modal-acciones">
+      <button class="btn-salir" onclick="cerrarMaestro();acr=null">Cancelar</button>
+      ${acr.items
+        ?`<button class="btn-salir" onclick="acrInterpretar()">↻ Volver a leer el texto</button><button class="btn" ${acr.enviando?'disabled':''} onclick="acrGuardar()">${acr.enviando?'Acreditando…':'Acreditar y avisar'}</button>`
+        :`<button class="btn" ${acr.enviando?'disabled':''} onclick="acrInterpretar()">${acr.enviando?'Leyendo…':'Ver cómo queda →'}</button>`}
+    </div>`;
+  document.getElementById('mm-acciones').style.display='none';
+  document.getElementById('mm-bg').classList.add('abierto');
+}
+async function acrInterpretar(){
+  acrCapturar();
+  if(!String(acr.texto||'').trim())return alert('Escribí qué insumos van.');
+  acr.enviando=true;acrPintar();
+  try{
+    const r=await api('/api/insumos/acreditar',{method:'POST',body:JSON.stringify({texto:acr.texto,vista_previa:true})});
+    acr.items=(r.items||[]).map(i=>({item:i.item||'',cantidad:i.cantidad||''}));
+    if(!acr.items.length)acr.items=[{item:'',cantidad:''}];
+  }catch(e){alert('No pude leer el pedido: '+(e.message||''));}
+  acr.enviando=false;acrPintar();
+}
+async function acrGuardar(){
+  acrCapturar();
+  if(!acr.objetivo_id)return alert('Elegí el objetivo.');
+  if(!acr.capataz_id)return alert('Elegí el capataz.');
+  const items=(acr.items||[]).filter(i=>String(i.item||'').trim());
+  if(!items.length)return alert('El pedido no tiene insumos.');
+  acr.enviando=true;acrPintar();
+  try{
+    const r=await api('/api/insumos/acreditar',{method:'POST',body:JSON.stringify({objetivo_id:acr.objetivo_id,capataz_id:acr.capataz_id,texto:acr.texto,items})});
+    cerrarMaestro();acr=null;
+    if(!r.notificado)alert('Pedido cargado. Ojo: el aviso por WhatsApp no salió (el capataz no le escribió al bot en las últimas 24 hs o no tiene teléfono).');
+    toast('Pedido acreditado y cargado como pendiente');
+    insTab='resumen';vInsumos(document.getElementById('view'));
+  }catch(e){acr.enviando=false;acrPintar();alert('No pude acreditar: '+(e.message||''));}
 }
 // Puntualidad de un pedido: entregado = días pedido→entrega; pendiente =
 // días esperando. Regla: hasta 2 días puntual (verde), 3-5 ámbar, más rojo.
