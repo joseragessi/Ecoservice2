@@ -92,7 +92,7 @@ function estadoPanol(p, k) {
 // Agrega panol_ef a cada ítem y el resumen por pañol (pan) al pedido.
 function anotarPedido(p, reglas, hoy) {
   const h = hoy || hoyCba();
-  const items = (p.pedidos_insumos_items || []).map(i => ({ ...i, panol_ef: panolDe(i, reglas) }));
+  const items = (p.pedidos_insumos_items || []).map(i => ({ ...i, panol_ef: panolDe(i, reglas), entregado_ef: p.estado === 'entregado' ? (i.entregado === false ? false : true) : null }));
   const pan = {};
   items.forEach(i => {
     const k = i.panol_ef;
@@ -103,15 +103,20 @@ function anotarPedido(p, reglas, hoy) {
     if (k === SIN) { pan[k].estado = p.estado === 'entregado' ? 'entregado' : p.estado === 'cancelado' ? 'cancelado' : 'pendiente'; return; }
     const g = (p.panoles && p.panoles[k]) || {};
     let est = estadoPanol(p, k);
+    // OJO: pedidos_insumos_items.entregado NO sirve para saber si un ítem está
+    // pendiente (en la base viene en true por defecto). Lo que cada pañol ya
+    // entregó se anota en panoles[k].ids al momento de la entrega.
     // El pañol ya había entregado, pero después le cayó un ítem nuevo (lo
     // clasificaron o lo movieron): se reabre hasta que entregue ese también.
-    if (est === 'entregado' && p.estado !== 'entregado' &&
-        items.some(i => i.panol_ef === k && i.entregado == null)) { est = 'pendiente'; pan[k].reabierto = true; }
-    // Pedido abierto donde todos los ítems de este pañol ya fueron marcados
-    // (entregados o faltantes) en una entrega anterior: ese pañol terminó.
-    const mios = items.filter(i => i.panol_ef === k);
-    if (est !== 'entregado' && est !== 'cancelado' && mios.length &&
-        mios.every(i => i.entregado != null) && mios.some(i => i.entregado === true)) est = 'entregado';
+    const ids = Array.isArray(g.ids) ? g.ids.map(String) : null;
+    if (est === 'entregado' && p.estado !== 'entregado' && ids &&
+        items.some(i => i.panol_ef === k && !ids.includes(String(i.id)))) { est = 'pendiente'; pan[k].reabierto = true; }
+    // entregado_ef de cada ítem: true = entregado · false = faltó · null = todavía no
+    items.forEach(i => {
+      if (i.panol_ef !== k) return;
+      const cubierto = p.estado === 'entregado' || (g.estado === 'entregado' && (!ids || ids.includes(String(i.id))));
+      i.entregado_ef = cubierto ? (i.entregado === false ? false : true) : null;
+    });
     pan[k].estado = est;
     pan[k].fecha_estimada = g.fecha_estimada || null;
     pan[k].estado_desde = g.estado_desde || null;

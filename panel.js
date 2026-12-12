@@ -1,4 +1,4 @@
-const PANEL_BUILD = '2026-12-12b · insumos: detalle a lo ancho';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
+const PANEL_BUILD = '2026-12-12c · insumos: arreglo de pendientes';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
  
 // ── AUTO-ACTUALIZACIÓN (10-ago) ──────────────────────────────────────────────
 // Antes de esto, cada subida al repo obligaba a hacer Ctrl+Shift+R en cada
@@ -1656,8 +1656,8 @@ function selInsumo(ix){
         <option value="">mover…</option>${['logistica','rrhh','hys'].filter(x=>x!==k).map(x=>`<option value="${x}|1">→ ${INS_PAN[x].n} (siempre)</option><option value="${x}|0">→ ${INS_PAN[x].n} (solo este pedido)</option>`).join('')}</select>`;
     const fl='display:flex;justify-content:space-between;gap:8px;align-items:center;padding:4px 0;font-size:12.5px;border-bottom:1px dashed var(--linea)';
     const filas=items.map(i=>{
-      if(i.entregado===false)return `<div style="${fl};color:var(--diesel)"><span>✕ ${escStk(i.item)} <span style="font-size:11px">(faltó)</span></span><b>${escStk(i.cantidad||'')}</b></div>`;
-      if(i.entregado===true||g.estado==='entregado')return `<div style="${fl}"><span><span style="color:var(--brote-2)">✓</span> ${escStk(i.item)}</span><b>${escStk(i.cantidad_entregada||i.cantidad||'')}</b></div>`;
+      if(i.entregado_ef===false)return `<div style="${fl};color:var(--diesel)"><span>✕ ${escStk(i.item)} <span style="font-size:11px">(faltó)</span></span><b>${escStk(i.cantidad||'')}</b></div>`;
+      if(i.entregado_ef===true)return `<div style="${fl}"><span><span style="color:var(--brote-2)">✓</span> ${escStk(i.item)}</span><b>${escStk(i.cantidad_entregada||i.cantidad||'')}</b></div>`;
       return `<div style="${fl}"><span>${escStk(i.item)}</span><span style="display:flex;gap:6px;align-items:center;white-space:nowrap"><span class="sub">${escStk(i.cantidad||'')}</span>${mover(i)}</span></div>`;}).join('');
     const paso=INS_PASOS.indexOf(g.estado);
     const pasos=[['pendiente','Pendiente'],['en_compra','En compra'],['listo','Listo'],['entregado',cerrado?'Entregado':'Entregar']].map(([e,l],j)=>{
@@ -1783,7 +1783,7 @@ async function insCancelar(id){
 let insEnt=null;
 function insEntregar(id,k){
   const p=insRaw.find(x=>x.id===id);if(!p)return;
-  const todos=p.pedidos_insumos_items.filter(i=>i.panol_ef===k), falta=todos.filter(i=>i.entregado==null);
+  const todos=p.pedidos_insumos_items.filter(i=>i.panol_ef===k), falta=todos.filter(i=>i.entregado_ef==null);
   const items=falta.length?falta:todos;   // lo ya entregado en una entrega anterior no se repite
   insEnt={id,k,items};
   document.getElementById('mm-titulo').textContent='Entregar '+INS_PAN[k].n+' · '+insObj(p);

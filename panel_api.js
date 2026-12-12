@@ -1439,10 +1439,9 @@ function filasInforme(pedidos, f) {
       const k = i.panol_ef;
       if (f.panoles.length && !f.panoles.includes(k)) return;
       const g = p.pan[k] || {};
-      const entregadoPanol = g.estado === 'entregado';
-      const falto = entregadoPanol && i.entregado === false;
-      const entregado = entregadoPanol && !falto;
-      const fEnt = entregadoPanol ? dia(g.entregado_at || p.entregado_at) : null;
+      const falto = i.entregado_ef === false;
+      const entregado = i.entregado_ef === true;
+      const fEnt = (entregado || falto) ? dia(g.entregado_at || p.entregado_at) : null;
       const fPed = dia(p.created_at);
       if (f.incluir === 'entregado' && !entregado) return;
       if (f.incluir === 'faltantes' && !falto) return;
@@ -1521,7 +1520,7 @@ router.post('/api/insumos/:id/panol', auth, async (req, res) => {
     const todosMios = an.pedidos_insumos_items.filter(i => i.panol_ef === k);
     if (!todosMios.length) return res.status(422).json({ error: 'Ese pañol no tiene ítems en este pedido.' });
     // Lo que ya se entregó (o faltó) en una entrega anterior no se vuelve a tocar ni a avisar.
-    const sinMarcar = todosMios.filter(i => i.entregado == null);
+    const sinMarcar = todosMios.filter(i => i.entregado_ef == null);
     const mios = sinMarcar.length ? sinMarcar : todosMios;
     const actual = an.pan[k].estado;
     if (actual === 'entregado' && b.estado && b.estado !== 'entregado') return res.status(422).json({ error: 'Ese pañol ya entregó su parte.' });
@@ -1557,6 +1556,8 @@ router.post('/api/insumos/:id/panol', auth, async (req, res) => {
         await supabase.from('pedidos_insumos_items')
           .update({ entregado: c.ent, cantidad: c.cant, cantidad_entregada: c.ent ? c.cant : null }).eq('id', c.id);
       }
+      // Qué ítems cubrió esta entrega (los anteriores se conservan)
+      g.ids = [...new Set([...(Array.isArray(g.ids) ? g.ids : []), ...cambios.map(c => c.id)].map(String))];
       // p refleja lo recién marcado: lo usa el chequeo de "pedido completo"
       p.pedidos_insumos_items = p.pedidos_insumos_items.map(i => {
         const c = cambios.find(z => z.id === i.id);

@@ -95,7 +95,7 @@ async function call(metodo, ruta, { body, query, params } = {}) {
   const viejo = new Date(Date.now() - 6 * 864e5).toISOString();
   db.pedidos_insumos.push({ id: 'P1', estado: 'pendiente', capataz_id: 9, objetivo_id: 1, created_at: viejo, panoles: {}, fotos: [{ ruta: 'insumos/a.jpg', nota: 'filtro' }] });
   [['i1', 'bolsas', '50'], ['i2', 'nafta', '20 lts'], ['i3', 'guantes', '6'], ['i4', 'matafuego', '1'], ['i5', 'banderines', '3']]
-    .forEach(([id, item, cantidad]) => db.pedidos_insumos_items.push({ id, pedido_id: 'P1', item, cantidad, entregado: null }));
+    .forEach(([id, item, cantidad]) => db.pedidos_insumos_items.push({ id, pedido_id: 'P1', item, cantidad, entregado: true }));
   db.pedidos_insumos.push({ id: 'P0', estado: 'entregado', capataz_id: 9, objetivo_id: 1, created_at: viejo, entregado_at: viejo, panoles: {}, fotos: [] });
   db.pedidos_insumos_items.push({ id: 'i0', pedido_id: 'P0', item: 'tanza', cantidad: '2', entregado: true });
 
@@ -106,10 +106,11 @@ async function call(metodo, ruta, { body, query, params } = {}) {
   eq('todo arranca pendiente', [p1.pan.logistica.estado, p1.pan.rrhh.estado, p1.pan.hys.estado], ['pendiente', 'pendiente', 'pendiente']);
   eq('un pedido viejo entregado entero cuenta entregado', r.j.find(p => p.id === 'P0').pan.logistica.estado, 'entregado');
 
-  // Pedido viejo abierto con los ítems de un pañol ya entregados de antes
-  const viejoP = PAN.anotarPedido({ id: 'PV', estado: 'pendiente', panoles: {}, pedidos_insumos_items: [
-    { id: 'v1', item: 'bandeja contenedora', entregado: true }, { id: 'v2', item: 'matafuego', entregado: true }, { id: 'v3', item: 'nafta', entregado: null }] }, {});
-  eq('pañol con todos sus ítems ya entregados figura Entregado', [viejoP.pan.hys.estado, viejoP.pan.logistica.estado], ['entregado', 'pendiente']);
+  // En la base real, entregado viene en TRUE por defecto aunque el pedido esté pendiente
+  const pendP = PAN.anotarPedido({ id: 'PV', estado: 'pendiente', panoles: {}, pedidos_insumos_items: [
+    { id: 'v1', item: 'bandeja contenedora', entregado: true }, { id: 'v2', item: 'nafta', entregado: true }] }, {});
+  eq('pedido pendiente con entregado=true por defecto sigue PENDIENTE', [pendP.pan.hys.estado, pendP.pan.logistica.estado], ['pendiente', 'pendiente']);
+  eq('y sus ítems figuran sin entregar', pendP.pedidos_insumos_items.map(i => i.entregado_ef), [null, null]);
 
   // ── 3 · Fecha estimada y estados ──
   const ayer = new Date(Date.now() - 864e5).toLocaleDateString('sv-SE', { timeZone: 'America/Argentina/Cordoba' });
@@ -134,11 +135,12 @@ async function call(metodo, ruta, { body, query, params } = {}) {
   eq('HyS entrega: el pedido todavía NO está completo', [r.j.ok, r.j.completo], [true, false]);
   eq('el pedido sigue pendiente', db.pedidos_insumos.find(p => p.id === 'P1').estado, 'pendiente');
   eq('el ítem de HyS quedó entregado', db.pedidos_insumos_items.find(i => i.id === 'i4').entregado, true);
-  eq('los de otros pañoles no se tocaron', db.pedidos_insumos_items.find(i => i.id === 'i1').entregado, null);
+  eq('los de otros pañoles siguen sin entregar', (await call('get', '/api/insumos')).j.find(p => p.id === 'P1').pedidos_insumos_items.filter(i => i.panol_ef !== 'hys').map(i => i.entregado_ef), [null, null, null, null]);
+  eq('y los de HyS figuran entregados', (await call('get', '/api/insumos')).j.find(p => p.id === 'P1').pedidos_insumos_items.find(i => i.id === 'i4').entregado_ef, true);
   r = await call('post', '/api/insumos/:id/panol', { params: { id: 'P1' }, body: { panol: 'hys', estado: 'listo' } });
   eq('un pañol que ya entregó no vuelve atrás', r.c, 422);
   r = await call('post', '/api/insumos/:id/panol', { params: { id: 'P1' }, body: { panol: 'logistica', estado: 'entregado', items: [{ id: 'i1', entregado: false }, { id: 'i2', entregado: false }] } });
-  eq('entregar sin tildar nada → rechaza y no cambia nada', [r.c, db.pedidos_insumos_items.find(i => i.id === 'i1').entregado], [422, null]);
+  eq('entregar sin tildar nada → rechaza y no cambia nada', [r.c, (await call('get', '/api/insumos')).j.find(p => p.id === 'P1').pan.logistica.estado], [422, 'en_compra']);
   r = await call('post', '/api/insumos/:id/panol', { params: { id: 'P1' }, body: { panol: 'logistica', estado: 'entregado', items: [{ id: 'i1', entregado: true, cantidad: '40' }, { id: 'i2', entregado: false }] } });
   eq('Logística entrega con un faltante', r.j.ok, true);
   eq('cantidad entregada real', db.pedidos_insumos_items.find(i => i.id === 'i1').cantidad_entregada, '40');
@@ -152,7 +154,7 @@ async function call(metodo, ruta, { body, query, params } = {}) {
   eq('clasificar "banderines" como HyS', r.j.ok, true);
   eq('queda la regla con quién la decidió', db.insumos_panol_reglas.map(x => [x.clave, x.panol, x.creado_por]), [['banderines', 'hys', 'jose']]);
   db.pedidos_insumos.push({ id: 'P2', estado: 'pendiente', capataz_id: 9, objetivo_id: 1, created_at: new Date().toISOString(), panoles: {}, fotos: [] });
-  db.pedidos_insumos_items.push({ id: 'i6', pedido_id: 'P2', item: 'Banderines', cantidad: '2', entregado: null }, { id: 'i7', pedido_id: 'P2', item: 'guantes', cantidad: '4', entregado: null });
+  db.pedidos_insumos_items.push({ id: 'i6', pedido_id: 'P2', item: 'Banderines', cantidad: '2', entregado: true }, { id: 'i7', pedido_id: 'P2', item: 'guantes', cantidad: '4', entregado: true });
   let p2 = (await call('get', '/api/insumos')).j.find(p => p.id === 'P2');
   eq('la próxima vez va solo a HyS', p2.pedidos_insumos_items.find(i => i.id === 'i6').panol_ef, 'hys');
   r = await call('post', '/api/insumos/item-panol', { body: { item_id: 'i7', panol: 'logistica', recordar: false } });
