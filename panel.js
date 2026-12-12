@@ -1,4 +1,4 @@
-const PANEL_BUILD = '2026-12-12c · insumos: arreglo de pendientes';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
+const PANEL_BUILD = '2026-12-12d · reparaciones: detalle a lo ancho';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
  
 // ── AUTO-ACTUALIZACIÓN (10-ago) ──────────────────────────────────────────────
 // Antes de esto, cada subida al repo obligaba a hacer Ctrl+Shift+R en cada
@@ -8654,7 +8654,8 @@ function renderReparaciones(view){
     return `<tr onclick="selRep(${ix})" data-ix="${ix}">
       <td style="${r.prioridad==='critico'?'box-shadow:inset 3px 0 0 var(--rojo)':''}">${prioBadge(r.prioridad)}</td>
       <td><div style="font-weight:500">${r.equipos?r.equipos.nombre:(r.tipo_equipo||'—')}${r.tipo_mant==='preventivo'?' <span class="badge b-green" style="font-size:9.5px;padding:2px 7px;vertical-align:1px">PREV</span>':''}</div><div class="sub">${r.equipos&&r.equipos.codigo?r.equipos.codigo:''}</div></td>
-      <td>${r.numero_unidad?'<span class="uni-num">'+r.numero_unidad+'</span>':'<span class="sub">—</span>'}</td>
+      <td>${r.numero_unidad?'<span class="uni-num" title="'+escStk(r.numero_unidad).replace(/"/g,'&quot;')+'" style="display:inline-block;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle">'+escStk(r.numero_unidad)+'</span>':'<span class="sub">—</span>'}</td>
+      <td style="max-width:300px"><div title="${escStk(r.descripcion||'').replace(/"/g,'&quot;')}" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:12.5px">${escStk(r.descripcion||r.tipo_falla||'—')}</div></td>
       <td>${r.objetivos?r.objetivos.nombre:'—'}</td>
       <td>${r.capataces?r.capataces.nombre:'—'}</td>
       <td>${r.mecanicos?r.mecanicos.nombre:'<span class="sub">sin asignar</span>'}</td>
@@ -8677,15 +8678,24 @@ function renderReparaciones(view){
     ${tabsRep()}
     ${repAltaOpen?repAltaForm():''}
     ${barraFiltros}
-    <style>.repwrap.sin-filtros{grid-template-columns:1fr 368px}@media(max-width:1100px){.repwrap.sin-filtros{grid-template-columns:1fr}}</style>
-    <div class="repwrap sin-filtros">
-      <div class="tablewrap">
-        <div class="sub" style="font-size:11px;margin-bottom:7px">Ordenadas por prioridad y, dentro de cada una, las más viejas primero.</div>
-        <table><thead><tr><th>Prioridad</th><th>Equipo</th><th>Unidad</th><th>Objetivo</th><th>Capataz</th><th>Mecánico</th><th>Estado</th><th>Hace</th></tr></thead>
-        <tbody id="rep-body">${filas||`<tr><td colspan="8"><div class="empty"><div>${repFQ?'Nada con esa búsqueda.':'No hay incidencias con estos filtros.'}</div></div></td></tr>`}</tbody></table></div>
-      <div class="side" id="rep-side"><div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14.7 6.3a4 4 0 00-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 005.4-5.4l-2.8 2.8-2-2 2.8-2.8z"/></svg><div>Elegí una incidencia<br>para ver el detalle</div></div></div>
-    </div>`;
+    <div class="tablewrap">
+      <div class="sub" style="font-size:11px;margin-bottom:7px">Ordenadas por prioridad y, dentro de cada una, las más viejas primero. Tocá una para ver el detalle.</div>
+      <table><thead><tr><th>Prioridad</th><th>Equipo</th><th>Unidad</th><th>Falla</th><th>Objetivo</th><th>Capataz</th><th>Mecánico</th><th>Estado</th><th>Hace</th></tr></thead>
+      <tbody id="rep-body">${filas||`<tr><td colspan="9"><div class="empty"><div>${repFQ?'Nada con esa búsqueda.':'No hay incidencias con estos filtros.'}</div></div></td></tr>`}</tbody></table></div>`;
   window._repFiltrada=filtrada;
+  // El detalle abierto sigue a su reparación aunque la lista se repinte
+  // (un cambio de estado, o el refresco automático). Si se está escribiendo
+  // algo en la ventana, no se repinta para no perder lo tipeado.
+  if(repSelId){
+    const ix=repIxDe(repSelId);
+    if(ix<0)repCerrarDet();
+    else{
+      const det=document.getElementById('rep-det'), ta=document.getElementById('rep-obs-nueva');
+      const escribiendo=det&&((ta&&ta.value.trim())||(det.contains(document.activeElement)&&/^(TEXTAREA|INPUT|SELECT)$/.test(document.activeElement.tagName)));
+      if(!escribiendo)selRep(ix);
+      else document.querySelectorAll('#rep-body tr').forEach(t=>t.classList.toggle('sel',+t.dataset.ix===ix));
+    }
+  }
 }
 /* ── Máquinas que no llegaron al taller ───────────────────────
    Reportadas hace más de una semana, todavía en el objetivo. El mecánico no
@@ -8766,8 +8776,8 @@ async function cambiarTipoRep(id,tipo){
   }catch(e){toast(e.message,'error');}
 }
 function selRep(ix){
-  repDetalleAbierto=true;
-  const r=window._repFiltrada[ix];
+  const r=(window._repFiltrada||[])[ix];if(!r)return;
+  repDetalleAbierto=true;repSelId=r.id;
   document.querySelectorAll('#rep-body tr').forEach(t=>t.classList.toggle('sel',+t.dataset.ix===ix));
   const idx=EST_REP.indexOf(r.estado);
   const habs=(r.mecanicos&&r.mecanicos.habilidades||[]).map(h=>`<span class="hab ${HAB_COLOR[h]||'b-gray'}">${h.toUpperCase()}</span>`).join('');
@@ -8790,48 +8800,101 @@ function selRep(ix){
         <b>La máquina todavía no llegó al taller</b>
         <div style="margin-top:2px">Reportada ${hace(r.created_at)}. El reloj del taller arranca cuando entra.</div>
       </div>
-      <button class="btn" style="width:100%;justify-content:center;margin-top:9px;background:var(--azul)" onclick="ingresoTaller('${r.id}')">⇥ Dar ingreso al taller</button>`;
+      ${idx<4?`<button class="btn" style="width:100%;justify-content:center;margin-top:9px;background:var(--azul)" onclick="ingresoTaller('${r.id}')">⇥ Dar ingreso al taller</button>`:''}`;
  
-  const btnAvanzar=idx<4
-    ?`${bloqueIngreso}
-      ${r.fecha_ingreso_taller?`<button class="btn" style="width:100%;justify-content:center;margin-top:12px" onclick="avanzarRep('${r.id}','${EST_REP[idx+1]}')">Avanzar a ${EST_REP_LABEL[idx+1]} →</button>`:''}
-      <button class="btn ghost" style="width:100%;justify-content:center;margin-top:7px;color:var(--diesel);border-color:#E8D5A8" onclick="cerrarSinRepararPanel('${r.id}')">📭 Cerrar sin reparar</button>`
-    :(r.motivo_cierre
-      ?`<div class="badge b-amber" style="width:100%;justify-content:center;margin-top:14px;padding:9px">📭 Cerrada sin reparar · ${MOTIVO_CIERRE_LABEL[r.motivo_cierre]||r.motivo_cierre}</div>
+  const xb='border:1px solid var(--linea);border-radius:8px;padding:5px 10px;background:#fff;font-weight:600;font-size:12px;cursor:pointer;font-family:inherit;color:var(--tinta);white-space:nowrap';
+  const cerrada=idx>=4||idx<0;
+  // Barra de pasos: el SIGUIENTE se puede tocar (igual que el botón "Avanzar a…"
+  // de antes), y solo si la máquina ya ingresó al taller.
+  const pasos=EST_REP_LABEL.map((l,j)=>{
+    const on=j===idx, hecho=j<idx, sig=!cerrada&&j===idx+1&&!!r.fecha_ingreso_taller;
+    return `<span ${sig?`onclick="avanzarRep('${r.id}','${EST_REP[j]}')" title="Avanzar a ${l}"`:''} style="padding:9px 4px;text-align:center;font-size:12px;font-weight:${on?700:600};${j<EST_REP_LABEL.length-1?'border-right:1px solid var(--linea);':''}${on?'background:var(--brote);color:#fff':hecho?'background:var(--brote-soft);color:var(--brote-2)':sig?'color:var(--brote-2);cursor:pointer;text-decoration:underline dotted':'color:var(--tinta-3)'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${sig?l+' →':l}</span>`;}).join('');
+  const ayudaPasos=cerrada?'':(r.fecha_ingreso_taller?`Tocá <b>${EST_REP_LABEL[idx+1]}</b> para avanzar.`:'Para avanzar el estado, primero dale ingreso al taller.');
+  const cierre=idx>=4?(r.motivo_cierre
+      ?`<div class="badge b-amber" style="width:100%;justify-content:center;margin-top:12px;padding:9px">📭 Cerrada sin reparar · ${MOTIVO_CIERRE_LABEL[r.motivo_cierre]||r.motivo_cierre}</div>
         ${r.nota_cierre?`<div class="sub" style="font-size:12px;margin-top:6px;padding:8px 11px;background:var(--diesel-soft);border-radius:8px;font-style:italic">💬 "${escStk(r.nota_cierre)}"${r.cerrado_por?' — '+escStk(r.cerrado_por):''}</div>`:''}`
-      :'<div class="badge b-green" style="width:100%;justify-content:center;margin-top:14px;padding:9px">✓ Finalizado</div>');
-  document.getElementById('rep-side').innerHTML=`
-    <div class="side-id">INCIDENCIA${r.equipo_parado?' · EQUIPO PARADO':''}</div>
-    <div class="side-title">${r.equipos?r.equipos.nombre:(r.tipo_equipo||'—')}</div>
-    ${r.reclamada?`<div style="background:var(--diesel-soft);border:1px solid var(--diesel);border-radius:8px;padding:8px 11px;margin:8px 0;font-size:12px;color:#854F0B"><b>⏰ Reclamada por ${r.reclamada_por||'supervisor'}</b>${r.reclamada_at?' · '+fechaAR(r.reclamada_at):''}<div class="sub" style="margin-top:2px">El supervisor del objetivo pide apurar esta reparación.</div></div>`:''}
-    <div class="side-meta">${r.objetivos?r.objetivos.nombre:'Taller / sin objetivo'} · ${r.capataces?r.capataces.nombre:(r.origen==='app'?'Alta del mecánico':'Alta del panel')}</div>
-    <div style="margin:10px 0;display:flex;gap:6px;align-items:center;flex-wrap:wrap">${prioSelect(r)}
-      <span class="badge ${r.tipo_mant==='preventivo'?'b-green':'b-gray'}">${r.tipo_mant==='preventivo'?'PREVENTIVO':'CORRECTIVO'}</span>
-      <button class="mini-btn" style="font-size:10.5px" title="Cambiar tipo de mantenimiento" onclick="cambiarTipoRep('${r.id}','${r.tipo_mant==='preventivo'?'correctivo':'preventivo'}')">⇄ ${r.tipo_mant==='preventivo'?'pasar a correctivo':'pasar a preventivo'}</button></div>
-    <div class="field-l" style="margin-bottom:6px">Descripción</div>
-    <div class="obs" style="margin-bottom:14px">${r.descripcion||'—'}</div>
-    ${railEstado(idx,5,false)}${railLabels(EST_REP_LABEL,idx)}
-    <div class="divider"></div>
-    <div class="field-l" style="margin-bottom:8px">Mecánico asignado</div>
-    ${r.mecanicos?`<div style="font-weight:600;margin-bottom:6px">${r.mecanicos.nombre}</div><div class="habs">${habs}</div>`:'<div class="sub" style="margin-bottom:8px">Sin asignar</div>'}
-    ${selMec}
-    <button class="btn ghost" style="width:100%;justify-content:center;margin-top:8px" onclick="reasignarRep('${r.id}')">Guardar mecánico</button>
-    <div class="divider"></div>
-    <div class="field-l" style="margin-bottom:8px">Repuestos necesarios</div>
-    ${(function(){const rp=(r.repuestos_taller||[]).find(x=>x.estado!=='entregado')||(r.repuestos_taller||[])[0];
+      :'<div class="badge b-green" style="width:100%;justify-content:center;margin-top:12px;padding:9px">✓ Finalizado</div>'):'';
+  const repuestos=(function(){const rp=(r.repuestos_taller||[]).find(x=>x.estado!=='entregado')||(r.repuestos_taller||[])[0];
       if(!rp)return '<div class="sub" style="margin-bottom:6px">Sin pedido de repuestos.</div>';
       const est={a_comprar:['A COMPRAR','b-amber'],comprado:['COMPRADO','b-blue'],entregado:['ENTREGADO','b-green']}[rp.estado]||[rp.estado,'b-gray'];
       return `<div style="margin-bottom:6px"><span class="badge ${est[1]}">${est[0]}</span></div>`+
         (rp.items||[]).map(i=>`<div class="sub" style="font-size:12px;padding:2px 0;display:flex;justify-content:space-between;gap:8px">
           <span>x${i.cantidad||1} <b>${i.descripcion}</b></span>
           ${i.proveedor||i.precio!=null?`<span style="white-space:nowrap;font-size:11.5px">${i.proveedor?escStk(i.proveedor):''}${i.precio!=null?' · <b class="mono">'+money(i.precio*(Number(i.cantidad)||1))+'</b>':''}</span>`:''}</div>`).join('')+
-        (rp.nota?`<div class="sub" style="font-size:11.5px;font-style:italic;margin-top:4px">💬 ${rp.nota}</div>`:'');})()}
-    <button class="btn" style="width:100%;justify-content:center;margin-top:6px" onclick="repRepAbrir(${ix})">🛒 ${(r.repuestos_taller||[]).some(x=>x.estado!=='entregado')?'Editar':'Cargar'} pedido de repuestos</button>
-    <div class="divider"></div>
-    <div class="field-l" style="margin-bottom:8px">Observaciones del mecánico</div>${comHTML}
-    <textarea id="rep-obs-nueva" placeholder="Agregar una observación… (viaja en el próximo aviso al capataz)" style="width:100%;box-sizing:border-box;margin-top:8px;padding:9px;border:1px solid var(--linea);border-radius:8px;font:inherit;font-size:12.5px;min-height:56px;resize:vertical"></textarea>
-    <button class="btn ghost" style="width:100%;justify-content:center;margin-top:6px" onclick="agregarObsRep('${r.id}',${ix})">＋ Agregar observación</button>
-    ${btnAvanzar}`;
+        (rp.nota?`<div class="sub" style="font-size:11.5px;font-style:italic;margin-top:4px">💬 ${rp.nota}</div>`:'');})();
+  const col='border:1px solid var(--linea);border-radius:12px;padding:12px;min-width:0';
+  const o=repDetCont();
+  o.style.cssText='position:fixed;inset:0;z-index:55;background:rgba(20,30,25,.45);display:flex;align-items:flex-start;justify-content:center;padding:28px 18px;overflow:auto';
+  o.innerHTML=`<div style="background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(0,0,0,.25);width:100%;max-width:1220px">
+    <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;padding:16px 20px;border-bottom:1px solid var(--linea);flex-wrap:wrap">
+      <div style="min-width:0">
+        <div class="side-id">INCIDENCIA${r.equipo_parado?' · EQUIPO PARADO':''}</div>
+        <div style="font-size:19px;font-weight:600;letter-spacing:-.2px">${r.equipos?r.equipos.nombre:(r.tipo_equipo||'—')}${r.numero_unidad?` <span class="uni-num" style="font-size:12px;vertical-align:2px">${escStk(String(r.numero_unidad).slice(0,60))}</span>`:''}</div>
+        <div class="sub">${r.objetivos?r.objetivos.nombre:'Taller / sin objetivo'} · ${r.capataces?r.capataces.nombre:(r.origen==='app'?'Alta del mecánico':'Alta del panel')} · reportada ${hace(r.created_at)}</div>
+        <div style="margin-top:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">${prioSelect(r)}
+          <span class="badge ${r.tipo_mant==='preventivo'?'b-green':'b-gray'}">${r.tipo_mant==='preventivo'?'PREVENTIVO':'CORRECTIVO'}</span>
+          <button class="mini-btn" style="font-size:10.5px" title="Cambiar tipo de mantenimiento" onclick="cambiarTipoRep('${r.id}','${r.tipo_mant==='preventivo'?'correctivo':'preventivo'}')">⇄ ${r.tipo_mant==='preventivo'?'pasar a correctivo':'pasar a preventivo'}</button></div>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button style="${xb}" ${ix>0?'':'disabled'} onclick="repDetMover(-1)" title="Anterior (←)">‹ anterior</button>
+        <button style="${xb}" ${ix<window._repFiltrada.length-1?'':'disabled'} onclick="repDetMover(1)" title="Siguiente (→)">siguiente ›</button>
+        <button style="${xb}" onclick="repCerrarDet()" title="Cerrar (Esc)">✕ Cerrar</button></div>
+    </div>
+    ${r.reclamada?`<div style="background:var(--diesel-soft);border:1px solid var(--diesel);border-radius:8px;padding:8px 11px;margin:12px 20px 0;font-size:12px;color:#854F0B"><b>⏰ Reclamada por ${r.reclamada_por||'supervisor'}</b>${r.reclamada_at?' · '+fechaAR(r.reclamada_at):''} <span class="sub">· El supervisor del objetivo pide apurar esta reparación.</span></div>`:''}
+    <div style="display:grid;grid-template-columns:repeat(${EST_REP_LABEL.length},1fr);border:1px solid var(--linea);border-radius:9px;overflow:hidden;margin:14px 20px 0">${pasos}</div>
+    ${ayudaPasos?`<div class="sub" style="font-size:11.5px;padding:5px 20px 0">${ayudaPasos}</div>`:''}
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;padding:14px 20px 16px;align-items:start">
+      <div style="${col}">
+        <div class="field-l" style="margin-bottom:6px">Descripción</div>
+        <div class="obs">${r.descripcion||'—'}</div>
+        ${bloqueIngreso}${cierre}
+      </div>
+      <div style="${col}">
+        <div class="field-l" style="margin-bottom:8px">Mecánico asignado</div>
+        ${r.mecanicos?`<div style="font-weight:600;margin-bottom:6px">${r.mecanicos.nombre}</div><div class="habs">${habs}</div>`:'<div class="sub" style="margin-bottom:8px">Sin asignar</div>'}
+        ${selMec}
+        <button class="btn ghost" style="width:100%;justify-content:center;margin-top:8px" onclick="reasignarRep('${r.id}')">Guardar mecánico</button>
+        <div class="divider"></div>
+        <div class="field-l" style="margin-bottom:8px">Repuestos necesarios</div>
+        ${repuestos}
+        <button class="btn" style="width:100%;justify-content:center;margin-top:6px" onclick="repRepAbrir(repIxDe('${r.id}'))">🛒 ${(r.repuestos_taller||[]).some(x=>x.estado!=='entregado')?'Editar':'Cargar'} pedido de repuestos</button>
+      </div>
+      <div style="${col}">
+        <div class="field-l" style="margin-bottom:8px">Observaciones del mecánico</div>
+        <div style="max-height:260px;overflow:auto">${comHTML}</div>
+        <textarea id="rep-obs-nueva" placeholder="Agregar una observación… (viaja en el próximo aviso al capataz)" style="width:100%;box-sizing:border-box;margin-top:8px;padding:9px;border:1px solid var(--linea);border-radius:8px;font:inherit;font-size:12.5px;min-height:56px;resize:vertical"></textarea>
+        <button class="btn ghost" style="width:100%;justify-content:center;margin-top:6px" onclick="agregarObsRep('${r.id}',repIxDe('${r.id}'))">＋ Agregar observación</button>
+      </div>
+    </div>
+    ${idx>=0&&idx<4?`<div style="display:flex;justify-content:flex-end;padding:12px 20px;border-top:1px solid var(--linea);background:var(--papel);border-radius:0 0 16px 16px">
+      <button style="${xb};color:var(--diesel);border-color:#E8D5A8" onclick="cerrarSinRepararPanel('${r.id}')">📭 Cerrar sin reparar</button></div>`:''}
+  </div>`;
+}
+/* Ventana del detalle de una reparación (12-dic): a lo ancho, igual que Insumos.
+   Antes era una columna angosta a la derecha que se cortaba. */
+let repSelId=null;
+function repIxDe(id){return (window._repFiltrada||[]).findIndex(x=>String(x.id)===String(id));}
+function repDetCont(){
+  let o=document.getElementById('rep-det');
+  if(!o){o=document.createElement('div');o.id='rep-det';document.body.appendChild(o);
+    o.addEventListener('mousedown',e=>{if(e.target===o)repCerrarDet();});
+    document.addEventListener('keydown',e=>{const d=document.getElementById('rep-det');
+      if(!d||d.style.display==='none'||!d.innerHTML)return;
+      // Si hay otra ventana encima (repuestos, confirmación), las teclas son de esa
+      if([...document.querySelectorAll('.modal-bg.abierto')].length)return;
+      if(e.target&&/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName))return;
+      if(e.key==='Escape')repCerrarDet();
+      if(e.key==='ArrowRight')repDetMover(1);if(e.key==='ArrowLeft')repDetMover(-1);});}
+  return o;
+}
+function repCerrarDet(){
+  const o=document.getElementById('rep-det');if(o){o.style.display='none';o.innerHTML='';}
+  repSelId=null;repDetalleAbierto=false;
+  document.querySelectorAll('#rep-body tr').forEach(t=>t.classList.remove('sel'));
+}
+function repDetMover(d){
+  const ix=repIxDe(repSelId);if(ix<0)return;
+  const n=ix+d;if(n>=0&&n<window._repFiltrada.length)selRep(n);
 }
 /* Pedido de repuestos desde el detalle de la reparación */
 /* Cada repuesto se cotiza POR SEPARADO: el cable puede venir de un lado y
