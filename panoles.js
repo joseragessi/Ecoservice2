@@ -107,6 +107,11 @@ function anotarPedido(p, reglas, hoy) {
     // clasificaron o lo movieron): se reabre hasta que entregue ese también.
     if (est === 'entregado' && p.estado !== 'entregado' &&
         items.some(i => i.panol_ef === k && i.entregado == null)) { est = 'pendiente'; pan[k].reabierto = true; }
+    // Pedido abierto donde todos los ítems de este pañol ya fueron marcados
+    // (entregados o faltantes) en una entrega anterior: ese pañol terminó.
+    const mios = items.filter(i => i.panol_ef === k);
+    if (est !== 'entregado' && est !== 'cancelado' && mios.length &&
+        mios.every(i => i.entregado != null) && mios.some(i => i.entregado === true)) est = 'entregado';
     pan[k].estado = est;
     pan[k].fecha_estimada = g.fecha_estimada || null;
     pan[k].estado_desde = g.estado_desde || null;

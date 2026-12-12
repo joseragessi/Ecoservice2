@@ -1,4 +1,4 @@
-const PANEL_BUILD = '2026-12-12 · insumos por pañol: panel, estados, fotos, exportar';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
+const PANEL_BUILD = '2026-12-12b · insumos: detalle a lo ancho';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
  
 // ── AUTO-ACTUALIZACIÓN (10-ago) ──────────────────────────────────────────────
 // Antes de esto, cada subida al repo obligaba a hacer Ctrl+Shift+R en cada
@@ -1296,6 +1296,7 @@ async function vInsumos(view){
 }
 function insPintar(){
   const view=document.getElementById('view');if(!view)return;
+  if(insTab!=='pedidos'&&document.getElementById('ins-det'))insCerrarDet();
   if(insTab==='panel')vInsPanel(view);
   else if(insTab==='sin')vInsSin(view);
   else insRender(view);
@@ -1303,7 +1304,8 @@ function insPintar(){
 async function insRecargar(){
   try{insRaw=await api('/api/insumos');}catch(e){}
   insPintar();
-  if(insTab==='pedidos'&&insSelId){const ix=insumosData.findIndex(p=>p.id===insSelId);if(ix>=0)selInsumo(ix);}
+  if(insTab==='pedidos'&&insSelId){const ix=insumosData.findIndex(p=>p.id===insSelId);if(ix>=0)selInsumo(ix);else insCerrarDet();}
+  else if(insSelId)insCerrarDet();
   if(typeof refrescarContadores==='function')refrescarContadores();
 }
 // Desde el Panel: abre Pedidos ya filtrado.
@@ -1514,8 +1516,7 @@ function insRender(view){
         ${(insF.q||insF.obj||insF.cap||insF.pan||insF.ent||filtroIns!=='activos'||insF.per!=='90')?'<a href="javascript:void 0" onclick="insLimpiar()" style="color:var(--tinta-3)">limpiar filtros</a>':''}
         <span class="sub" style="margin-left:auto">${lista.length} de ${insRaw.length}</span></div>
     </div>
-    <div class="split">
-      <div class="tablewrap"><table><thead><tr><th>Objetivo</th><th>Pedido${insF.pan?' (de este pañol)':''}</th><th style="width:150px">Estado</th><th style="width:150px">Entrega estimada</th><th style="width:54px;text-align:right">Hace</th></tr></thead>
+    <div class="tablewrap"><table><thead><tr><th>Objetivo</th><th>Pedido${insF.pan?' (de este pañol)':''}</th><th style="width:150px">Estado</th><th style="width:150px">Entrega estimada</th><th style="width:54px;text-align:right">Hace</th></tr></thead>
         <tbody id="ins-body">${lista.length?lista.map(({p,r},ix)=>{
           const items=itemsDe(p,r.ks);
           const otros=insF.pan?insKs(p,true).filter(k=>k!==insF.pan):[];
@@ -1529,8 +1530,7 @@ function insRender(view){
             <td>${est}</td><td>${fechaCel(p,r)}</td>
             <td class="mono sub" style="font-size:12px;text-align:right">${insHace(p.created_at)}d</td></tr>`;}).join('')
           :'<tr><td colspan="5"><div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/></svg><div>No hay pedidos con estos filtros.</div></div></td></tr>'}</tbody></table></div>
-      <div class="side" id="ins-side"><div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/></svg><div>Elegí un pedido<br>para ver el detalle</div></div></div>
-    </div>`;
+    <div class="sub" style="font-size:11.5px;margin-top:6px">Tocá un pedido para ver el detalle.</div>`;
 }
 /* ── Acreditar insumos a un objetivo (2-dic) ──────────────────
    Logística carga un pedido como si lo hubiera hecho el capataz: ítem por
@@ -1617,66 +1617,96 @@ async function acrGuardar(){
     insTab='pedidos';vInsumos(document.getElementById('view'));
   }catch(e){acr.enviando=false;acrPintar();alert('No pude acreditar: '+(e.message||''));}
 }
-/* ── Detalle del pedido: un bloque por pañol ───────────────── */
+/* ── Detalle del pedido: ventana ancha, un pañol al lado del otro ── */
+function insDetCont(){
+  let o=document.getElementById('ins-det');
+  if(!o){o=document.createElement('div');o.id='ins-det';document.body.appendChild(o);
+    o.addEventListener('mousedown',e=>{if(e.target===o)insCerrarDet();});
+    document.addEventListener('keydown',e=>{const d=document.getElementById('ins-det');
+      if(!d||d.style.display==='none')return;
+      const v=document.getElementById('ins-visor'), m=document.getElementById('mm-bg');
+      if((v&&v.style.display!=='none'&&v.innerHTML)||(m&&m.classList.contains('abierto')))return;   // hay algo abierto encima
+      if(e.target&&/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName))return;
+      if(e.key==='Escape')insCerrarDet();
+      if(e.key==='ArrowRight')insDetMover(1);if(e.key==='ArrowLeft')insDetMover(-1);});}
+  return o;
+}
+function insCerrarDet(){
+  const o=document.getElementById('ins-det');if(o){o.style.display='none';o.innerHTML='';}
+  insSelId=null;document.querySelectorAll('#ins-body tr').forEach(t=>t.classList.remove('sel'));
+}
+function insDetMover(d){
+  const ix=insumosData.findIndex(p=>p.id===insSelId);if(ix<0)return;
+  const n=ix+d;if(n>=0&&n<insumosData.length)selInsumo(n);
+}
+// Tocar un paso de la barra lleva el pañol a ese estado ("Entregar" abre el tilde de ítems).
+function insPaso(id,k,estado){
+  if(estado==='entregado')insEntregar(id,k);else insPanol(id,k,{estado});
+}
 function selInsumo(ix){
   const p=insumosData[ix];if(!p)return;
   insSelId=p.id;
   document.querySelectorAll('#ins-body tr').forEach(t=>t.classList.toggle('sel',+t.dataset.ix===ix));
-  const hoy=insHoy(), ks=insKs(p,true);
-  const btn='padding:6px 11px;font-size:12px;border-radius:8px;border:0;font-weight:700;cursor:pointer;font-family:inherit;';
-  const gh='padding:6px 11px;font-size:12px;border-radius:8px;border:1px solid var(--linea);background:#fff;font-weight:600;cursor:pointer;font-family:inherit;color:var(--tinta)';
+  const hoy=insHoy(), ks=insKs(p,true), reales=ks.filter(k=>k!=='sin');
+  const xb='border:1px solid var(--linea);border-radius:8px;padding:5px 10px;background:#fff;font-weight:600;font-size:12px;cursor:pointer;font-family:inherit;color:var(--tinta);white-space:nowrap';
   const bloque=k=>{
     const d=INS_PAN[k], g=p.pan[k], items=p.pedidos_insumos_items.filter(i=>i.panol_ef===k);
     const cerrado=g.estado==='entregado'||g.estado==='cancelado';
     const mover=i=>cerrado?'':`<select onchange="insMoverItem('${i.id}',this.value);this.value=''" title="Mover a otro pañol" style="font-size:11px;border:1px solid var(--linea);border-radius:6px;padding:1px 4px;background:#fff;color:var(--tinta-3);max-width:74px">
         <option value="">mover…</option>${['logistica','rrhh','hys'].filter(x=>x!==k).map(x=>`<option value="${x}|1">→ ${INS_PAN[x].n} (siempre)</option><option value="${x}|0">→ ${INS_PAN[x].n} (solo este pedido)</option>`).join('')}</select>`;
+    const fl='display:flex;justify-content:space-between;gap:8px;align-items:center;padding:4px 0;font-size:12.5px;border-bottom:1px dashed var(--linea)';
     const filas=items.map(i=>{
-      if(g.estado==='entregado'){const ent=i.entregado!==false;
-        return `<div style="display:flex;justify-content:space-between;gap:8px;padding:4px 0;font-size:12.5px;border-bottom:1px dashed var(--linea);${ent?'':'color:var(--diesel)'}"><span>${ent?'<span style="color:var(--brote-2)">✓</span>':'✕'} ${escStk(i.item)}${ent?'':' <span style="font-size:11px">(faltó)</span>'}</span><b>${escStk(ent?(i.cantidad_entregada||i.cantidad||''):(i.cantidad||''))}</b></div>`;}
-      // Pañol reabierto: lo que ya se entregó antes queda tildado
-      if(i.entregado===true)return `<div style="display:flex;justify-content:space-between;gap:8px;padding:4px 0;font-size:12.5px;border-bottom:1px dashed var(--linea);color:var(--tinta-3)"><span><span style="color:var(--brote-2)">✓</span> ${escStk(i.item)} <span style="font-size:11px">(ya entregado)</span></span><b>${escStk(i.cantidad_entregada||i.cantidad||'')}</b></div>`;
-      return `<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:4px 0;font-size:12.5px;border-bottom:1px dashed var(--linea)"><span>${escStk(i.item)}</span><span style="display:flex;gap:6px;align-items:center;white-space:nowrap"><span class="sub">${escStk(i.cantidad||'')}</span>${mover(i)}</span></div>`;}).join('');
-    if(k==='sin'){
-      return `<div style="border:1px solid #F1DFA8;background:#FFFDF6;border-radius:12px;padding:12px;margin-top:10px">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><span>${insBP(k)} <b style="font-size:13px">${items.length} ítem${items.length===1?'':'s'}</b></span></div>
-        <div class="sub" style="font-size:11.5px;margin-bottom:6px">Decí a qué pañol va cada uno. Queda guardado para la próxima.</div>
-        ${items.map(i=>`<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:5px 0;font-size:12.5px;border-bottom:1px dashed #F1DFA8"><span>${escStk(i.item)} <span class="sub">${escStk(i.cantidad||'')}</span></span>
-          <span style="display:flex;gap:4px">${['logistica','rrhh','hys'].map(x=>`<button onclick="insMoverItem('${i.id}','${x}|1')" title="Va a ${INS_PAN[x].n}" style="font-size:11px;font-weight:700;border-radius:7px;padding:3px 7px;border:1px solid var(--linea);background:#fff;color:${INS_PAN[x].c};cursor:pointer">${INS_PAN[x].ic} ${INS_PAN[x].n}</button>`).join('')}</span></div>`).join('')}</div>`;
-    }
+      if(i.entregado===false)return `<div style="${fl};color:var(--diesel)"><span>✕ ${escStk(i.item)} <span style="font-size:11px">(faltó)</span></span><b>${escStk(i.cantidad||'')}</b></div>`;
+      if(i.entregado===true||g.estado==='entregado')return `<div style="${fl}"><span><span style="color:var(--brote-2)">✓</span> ${escStk(i.item)}</span><b>${escStk(i.cantidad_entregada||i.cantidad||'')}</b></div>`;
+      return `<div style="${fl}"><span>${escStk(i.item)}</span><span style="display:flex;gap:6px;align-items:center;white-space:nowrap"><span class="sub">${escStk(i.cantidad||'')}</span>${mover(i)}</span></div>`;}).join('');
     const paso=INS_PASOS.indexOf(g.estado);
+    const pasos=[['pendiente','Pendiente'],['en_compra','En compra'],['listo','Listo'],['entregado',cerrado?'Entregado':'Entregar']].map(([e,l],j)=>{
+      const on=j===paso, hecho=j<paso;
+      return `<span ${cerrado||on?'':`onclick="insPaso('${p.id}','${k}','${e}')" title="${j===3?'Entregar lo de '+d.n:'Pasar a '+l}"`} style="padding:8px 4px;text-align:center;font-size:11px;font-weight:${on?700:600};${j<3?'border-right:1px solid var(--linea);':''}${on?'background:'+d.c+';color:#fff':hecho?'background:'+d.bg+';color:'+d.c:'color:var(--tinta-3)'};${cerrado||on?'':'cursor:pointer'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${l}</span>`;}).join('');
     const dv=g.fecha_estimada?insDias(g.fecha_estimada,hoy):null;
     const fecha=cerrado
-      ?(g.entregado_at?`<div class="sub" style="font-size:11.5px;margin-top:8px">Entregado el ${fechaAR(g.entregado_at)}${g.por?' por '+escStk(g.por):''}${g.fecha_estimada?' · estimada '+insDM(g.fecha_estimada):''}</div>`:'')
-      :`<div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap"><span class="sub" style="font-size:11.5px">Entrega estimada</span>
+      ?`<div class="sub" style="font-size:11.5px;margin-top:8px">${g.entregado_at?'Entregado el '+fechaAR(g.entregado_at)+(g.por?' por '+escStk(g.por):''):'Entregado'}${g.fecha_estimada?' · estimada '+insDM(g.fecha_estimada):''}</div>`
+      :`<div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap"><span class="sub" style="font-size:11.5px">Entrega estimada</span>
           <input type="date" value="${g.fecha_estimada||''}" onchange="insPanol('${p.id}','${k}',{fecha_estimada:this.value})" style="padding:5px 8px;border:1px solid ${dv>0?'var(--rojo)':'var(--linea)'};border-radius:8px;font:inherit;font-size:12.5px;${dv>0?'color:var(--rojo)':''}">
-          ${dv==null?'<span class="sub" style="font-size:11px;color:var(--diesel)">sin fecha</span>':dv>0?`<span style="font-size:11px;color:var(--rojo);font-weight:700">vencida hace ${dv} d</span>`:dv===0?'<span style="font-size:11px;color:var(--diesel);font-weight:700">hoy</span>':`<span class="sub" style="font-size:11px">faltan ${-dv} d</span>`}</div>`;
-    const acc=cerrado?'':`<div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap">
-        ${g.estado==='pendiente'?`<button style="${btn}background:${d.c};color:#fff" onclick="insPanol('${p.id}','${k}',{estado:'en_compra'})">→ En compra</button>`:''}
-        ${g.estado!=='listo'?`<button style="${g.estado==='en_compra'?btn+'background:'+d.c+';color:#fff':gh}" onclick="insPanol('${p.id}','${k}',{estado:'listo'})">→ Listo para retirar</button>`:''}
-        <button style="${g.estado==='listo'?btn+'background:'+d.c+';color:#fff':gh}" onclick="insEntregar('${p.id}','${k}')">✓ Entregar lo de ${d.n}</button>
-        ${g.estado!=='pendiente'?`<button style="${gh};color:var(--tinta-3)" title="Volver un paso atrás" onclick="insPanol('${p.id}','${k}',{estado:'${INS_PASOS[paso-1]}'})">← volver</button>`:''}</div>`;
-    return `<div style="border:1px solid var(--linea);border-radius:12px;padding:12px;margin-top:10px">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px"><span>${insBP(k)} <b style="font-size:13px">${items.length} ítem${items.length===1?'':'s'}</b></span>${insBE(g.estado)}</div>
-      ${filas}
-      <div style="margin-top:10px">${railEstado(paso,4,false)}${railLabels(['Pendiente','En compra','Listo p/ retirar','Entregado'],paso)}</div>
-      ${fecha}${acc}</div>`;
+          ${dv==null?'<span style="font-size:11px;color:var(--diesel)">sin fecha</span>':dv>0?`<b style="font-size:11px;color:var(--rojo)">vencida ${dv} d</b>`:dv===0?'<b style="font-size:11px;color:var(--diesel)">hoy</b>':`<span class="sub" style="font-size:11px">faltan ${-dv} d</span>`}</div>`;
+    return `<div style="border:1px solid var(--linea);border-radius:12px;padding:12px;display:flex;flex-direction:column;min-width:0">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px"><span>${insBP(k)} <b style="font-size:13px">${items.length} ítem${items.length===1?'':'s'}</b></span>${insBE(g.estado)}</div>
+      <div style="max-height:210px;overflow:auto;margin-bottom:10px">${filas}</div>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--linea);border-radius:9px;overflow:hidden;margin-top:auto">${pasos}</div>
+      ${fecha}</div>`;
   };
+  const sinItems=p.pan.sin?p.pedidos_insumos_items.filter(i=>i.panol_ef==='sin'):[];
+  const franjaSin=sinItems.length?`<div style="margin:0 20px 16px;border:1px solid #F1DFA8;background:#FFFDF6;border-radius:12px;padding:10px 14px;display:flex;gap:8px 16px;align-items:center;flex-wrap:wrap">
+      <span>${insBP('sin')} <b>${sinItems.length} ítem${sinItems.length===1?'':'s'}</b></span>
+      ${sinItems.map(i=>`<span style="display:inline-flex;gap:6px;align-items:center;font-size:12.5px">${escStk(i.item)}${i.cantidad?' <span class="sub">'+escStk(i.cantidad)+'</span>':''}
+        <span style="display:inline-flex;gap:3px">${['logistica','rrhh','hys'].map(x=>`<button onclick="insMoverItem('${i.id}','${x}|1')" title="Va a ${INS_PAN[x].n}" style="font-size:11px;font-weight:700;border-radius:7px;padding:3px 7px;border:1px solid var(--linea);background:#fff;color:${INS_PAN[x].c};cursor:pointer;white-space:nowrap">${INS_PAN[x].ic} ${INS_PAN[x].n}</button>`).join('')}</span></span>`).join('')}
+      <span class="sub" style="font-size:11.5px">tocá el pañol: queda guardado para la próxima</span></div>`:'';
   const abierto=ks.some(k=>insAbierta(p.pan[k])), algoEntregado=ks.some(k=>p.pan[k].estado==='entregado');
   const nf=Array.isArray(p.fotos)?p.fotos.length:0;
-  document.getElementById('ins-side').innerHTML=`
-    <div style="display:flex;justify-content:space-between;gap:8px"><div><div class="side-id">PEDIDO DE INSUMOS</div>
-      <div class="side-title">${escStk(insObj(p))}</div>
-      <div class="side-meta">${escStk(insCap(p))||'—'} · ${fechaAR(p.created_at)} · ${p.cargado_por?'cargado en el panel por '+escStk(p.cargado_por):'por WhatsApp'}</div></div>
-      ${p.texto_original?`<button onclick="const o=document.getElementById('ins-orig');o.style.display=o.style.display==='none'?'block':'none'" style="font-size:11px;border:1px solid var(--linea);border-radius:6px;padding:2px 7px;background:#fff;color:var(--tinta-3);height:max-content;cursor:pointer;white-space:nowrap">ver texto original</button>`:''}</div>
-    ${p.texto_original?`<div id="ins-orig" style="display:none;margin-top:8px;background:var(--papel);border-radius:9px;padding:9px 11px;font-size:12px;white-space:pre-wrap">${escStk(p.texto_original)}</div>`:''}
-    ${p.estado==='cancelado'?'<div style="margin-top:10px"><span class="badge b-red">cancelado</span></div>':''}
-    ${p.estado==='entregado'?(p.entrega_completa===false
-        ?'<div style="background:var(--diesel-soft);color:#854F0B;border-radius:9px;padding:8px 12px;font-size:12.5px;font-weight:600;margin:10px 0 0">⚠ Entregado con faltantes</div>'
-        :'<div style="background:var(--brote-soft);color:var(--brote-2);border-radius:9px;padding:8px 12px;font-size:12.5px;font-weight:600;margin:10px 0 0">✓ Entregado completo</div>'):''}
-    ${nf?`<div class="field-l" style="margin:14px 0 6px">Fotos que mandó el capataz · ${nf}</div><div id="ins-fotos"><div class="sub" style="font-size:12px">Cargando fotos…</div></div>`:''}
-    ${ks.map(bloque).join('')}
-    ${abierto&&ks.filter(k=>k!=='sin').length>1?'<div class="sub" style="margin-top:10px;font-size:11.5px">El pedido queda <b>Entregado completo</b> cuando todos los pañoles entregaron lo suyo.</div>':''}
-    ${abierto&&!algoEntregado&&p.estado!=='cancelado'?`<button class="btn ghost" style="width:100%;justify-content:center;margin-top:12px;color:var(--rojo);border-color:var(--rojo-soft)" onclick="insCancelar('${p.id}')">Cancelar pedido</button>`:''}`;
+  const o=insDetCont();
+  o.style.cssText='position:fixed;inset:0;z-index:55;background:rgba(20,30,25,.45);display:flex;align-items:flex-start;justify-content:center;padding:28px 18px;overflow:auto';
+  o.innerHTML=`<div style="background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(0,0,0,.25);width:100%;max-width:${reales.length>=3||nf?1220:reales.length===2?980:720}px">
+    <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;padding:16px 20px;border-bottom:1px solid var(--linea);flex-wrap:wrap">
+      <div><div class="side-id">PEDIDO DE INSUMOS</div>
+        <div style="font-size:19px;font-weight:600;letter-spacing:-.2px">${escStk(insObj(p))}</div>
+        <div class="sub">${escStk(insCap(p))||'—'} · ${fechaAR(p.created_at)} · ${p.cargado_por?'cargado en el panel por '+escStk(p.cargado_por):'por WhatsApp'} · hace ${insHace(p.created_at)} día${insHace(p.created_at)===1?'':'s'}
+          ${p.estado==='cancelado'?' · <span class="badge b-red">cancelado</span>':''}${p.estado==='entregado'?(p.entrega_completa===false?' · <b style="color:var(--diesel)">⚠ entregado con faltantes</b>':' · <b style="color:var(--brote-2)">✓ entregado completo</b>'):''}</div></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        ${p.texto_original?`<button style="${xb}" onclick="const t=document.getElementById('ins-orig');t.style.display=t.style.display==='none'?'block':'none'">ver texto original</button>`:''}
+        <button style="${xb}" ${ix>0?'':'disabled'} onclick="insDetMover(-1)" title="Pedido anterior (←)">‹ anterior</button>
+        <button style="${xb}" ${ix<insumosData.length-1?'':'disabled'} onclick="insDetMover(1)" title="Pedido siguiente (→)">siguiente ›</button>
+        <button style="${xb}" onclick="insCerrarDet()" title="Cerrar (Esc)">✕ Cerrar</button></div>
+    </div>
+    ${p.texto_original?`<div id="ins-orig" style="display:none;margin:12px 20px 0;background:var(--papel);border-radius:9px;padding:9px 11px;font-size:12px;white-space:pre-wrap">${escStk(p.texto_original)}</div>`:''}
+    <div style="display:grid;grid-template-columns:${nf?'minmax(200px,250px) 1fr':'1fr'};gap:16px;padding:16px 20px">
+      ${nf?`<div style="min-width:0"><div class="field-l" style="margin-bottom:6px">Fotos · ${nf}</div><div id="ins-fotos"><div class="sub" style="font-size:12px">Cargando fotos…</div></div></div>`:''}
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px;align-items:stretch;min-width:0">${reales.map(bloque).join('')||'<div class="sub">Este pedido todavía no tiene ítems clasificados.</div>'}</div>
+    </div>
+    ${franjaSin}
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 20px;border-top:1px solid var(--linea);background:var(--papel);border-radius:0 0 16px 16px;flex-wrap:wrap">
+      <span class="sub" style="font-size:11.5px">${abierto?(reales.length>1?'El pedido queda completo cuando todos los pañoles entregan lo suyo. ':'')+'Tocá un paso de la barra para cambiar el estado.':'Pedido cerrado.'}</span>
+      ${abierto&&!algoEntregado&&p.estado!=='cancelado'?`<button style="${xb};color:var(--rojo);border-color:var(--rojo-soft)" onclick="insCancelar('${p.id}')">Cancelar pedido</button>`:''}</div>
+  </div>`;
   if(nf)insCargarFotos(p);
 }
 /* Fotos: grandes en el detalle, y a pantalla completa al tocarlas. */
@@ -1693,11 +1723,11 @@ function insPintarFotos(){
   if(!insFotos.length){c.innerHTML='<div class="sub" style="font-size:12px">No pude cargar las fotos.</div>';return;}
   const f=insFotos[insFotoIx];
   c.innerHTML=`<div style="border:1px solid var(--linea);border-radius:12px;overflow:hidden;background:#fff">
-      <div onclick="insVerFoto(${insFotoIx})" title="Tocá para ampliar" style="position:relative;cursor:zoom-in;background:#EEF1EE;display:flex;align-items:center;justify-content:center;min-height:180px;max-height:340px">
-        <img src="${f.url}" alt="Foto del pedido" style="width:100%;max-height:340px;object-fit:contain;display:block">
+      <div onclick="insVerFoto(${insFotoIx})" title="Tocá para ampliar" style="position:relative;cursor:zoom-in;background:#EEF1EE;display:flex;align-items:center;justify-content:center;min-height:150px;max-height:260px">
+        <img src="${f.url}" alt="Foto del pedido" style="width:100%;max-height:260px;object-fit:contain;display:block">
         <span style="position:absolute;right:8px;bottom:8px;background:rgba(0,0,0,.6);color:#fff;border-radius:6px;padding:3px 8px;font-size:11px">🔍 ampliar</span></div>
       ${f.nota?`<div style="padding:6px 10px;font-size:12px;border-top:1px solid var(--linea)">${escStk(f.nota)}</div>`:''}
-      ${insFotos.length>1?`<div style="display:flex;gap:6px;padding:8px;border-top:1px solid var(--linea);align-items:center;flex-wrap:wrap">${insFotos.map((x,i)=>`<img src="${x.url}" onclick="insFotoIx=${i};insPintarFotos()" style="width:64px;height:48px;object-fit:cover;border-radius:7px;cursor:pointer;border:2px solid ${i===insFotoIx?'var(--brote)':'transparent'}">`).join('')}<span class="sub" style="font-size:11px;margin-left:4px">${insFotoIx+1} de ${insFotos.length}</span></div>`:''}</div>`;
+      ${insFotos.length>1?`<div style="display:flex;gap:6px;padding:8px;border-top:1px solid var(--linea);align-items:center;flex-wrap:wrap">${insFotos.map((x,i)=>`<img src="${x.url}" onclick="insFotoIx=${i};insPintarFotos()" style="width:52px;height:40px;object-fit:cover;border-radius:7px;cursor:pointer;border:2px solid ${i===insFotoIx?'var(--brote)':'transparent'}">`).join('')}<span class="sub" style="font-size:11px;margin-left:4px">${insFotoIx+1} de ${insFotos.length}</span></div>`:''}</div>`;
 }
 function insVerFoto(ix){
   insFotoIx=ix;
@@ -1746,7 +1776,7 @@ async function insMoverItem(itemId,valor){
 }
 async function insCancelar(id){
   if(!confirm('¿Cancelar este pedido? No se entrega nada.'))return;
-  try{await api('/api/insumos/'+id,{method:'POST',body:JSON.stringify({estado:'cancelado'})});insSelId=null;await insRecargar();}
+  try{await api('/api/insumos/'+id,{method:'POST',body:JSON.stringify({estado:'cancelado'})});insCerrarDet();await insRecargar();}
   catch(e){alert('No pude cancelar: '+(e.message||''));}
 }
 // Entrega de UN pañol: se entrega lo tildado, con cantidades editables.

@@ -106,6 +106,11 @@ async function call(metodo, ruta, { body, query, params } = {}) {
   eq('todo arranca pendiente', [p1.pan.logistica.estado, p1.pan.rrhh.estado, p1.pan.hys.estado], ['pendiente', 'pendiente', 'pendiente']);
   eq('un pedido viejo entregado entero cuenta entregado', r.j.find(p => p.id === 'P0').pan.logistica.estado, 'entregado');
 
+  // Pedido viejo abierto con los ítems de un pañol ya entregados de antes
+  const viejoP = PAN.anotarPedido({ id: 'PV', estado: 'pendiente', panoles: {}, pedidos_insumos_items: [
+    { id: 'v1', item: 'bandeja contenedora', entregado: true }, { id: 'v2', item: 'matafuego', entregado: true }, { id: 'v3', item: 'nafta', entregado: null }] }, {});
+  eq('pañol con todos sus ítems ya entregados figura Entregado', [viejoP.pan.hys.estado, viejoP.pan.logistica.estado], ['entregado', 'pendiente']);
+
   // ── 3 · Fecha estimada y estados ──
   const ayer = new Date(Date.now() - 864e5).toLocaleDateString('sv-SE', { timeZone: 'America/Argentina/Cordoba' });
   r = await call('post', '/api/insumos/:id/panol', { params: { id: 'P1' }, body: { panol: 'logistica', fecha_estimada: ayer } });
