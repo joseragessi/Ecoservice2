@@ -4,6 +4,8 @@ const { agruparPorFamilia, LABEL_FAMILIA, capacidadTeorica, familiaConsumo,
 const cambios = require('./cambios');
 const { validarItemPanol } = require('./panol_reglas');
 const ORD = require('./ordenes');
+const PAN = require('./panoles');
+const { xlsx } = require('./xlsx_mini');
 const { crearOrden, centrosDeCosto, unidadesTextoCompras } = require('./ordenes_db');
 const crypto  = require('crypto');
 const path    = require('path');
@@ -1240,9 +1242,11 @@ router.get('/api/insumos', auth, async (req, res) => {
       .select('*, pedidos_insumos_items(*), capataces(nombre), objetivos(nombre)')
       .order('created_at', { ascending: false });
     if (req.query.estado) q = q.eq('estado', req.query.estado);
-    const { data, error } = await q;
+    const [{ data, error }, reglas] = await Promise.all([q, PAN.cargarReglas(supabase)]);
     if (error) throw error;
-    res.json(data || []);
+    // Cada ítem sale con su pañol (panol_ef) y el pedido con el estado de cada pañol (pan)
+    const hoy = PAN.hoyCba();
+    res.json((data || []).map(p => PAN.anotarPedido(p, reglas, hoy)));
   } catch (err) {
     console.error('insumos:', err);
     res.status(500).json({ error: 'Error cargando insumos' });
@@ -1328,6 +1332,273 @@ router.post('/api/insumos/acreditar', auth, async (req, res) => {
   }
 });
  
+// ── Insumos por pañol (12-dic) ─────────────────────────────────
+// Tres pañoles (Logística, RRHH, HyS) entregan cada uno su parte del pedido,
+// con sus estados y su fecha estimada. Ver panoles.js.
+
+// Mover UN ítem de pañol. Con recordar:true queda como regla para ese insumo
+// (y lo sigue en todos los pedidos donde nadie lo movió a mano).
+// body: { item_id, panol:'logistica'|'rrhh'|'hys', recordar }
+router.post('/api/insumos/item-panol', auth, async (req, res) => {
+  try {
+    const b = req.body || {};
+    if (!PAN.PANOLES.includes(b.panol)) return res.status(400).json({ error: 'Pañol inválido' });
+    const { data: it, error } = await supabase.from('pedidos_insumos_items')
+      .select('id, item').eq('id', b.item_id).single();
+    if (error || !it) return res.status(404).json({ error: 'Ítem inexistente' });
+    if (b.recordar !== false) {
+      const clave = PAN.normPanol(it.item);
+      const { error: eR } = await supabase.from('insumos_panol_reglas')
+        .upsert({ clave, panol: b.panol, creado_por: req.usuario || 'panel', created_at: new Date().toISOString() }, { onConflict: 'clave' });
+      if (eR) throw eR;
+      // La regla manda: se limpian los movimientos a mano de ese mismo insumo
+      // en los pedidos abiertos, así todos siguen la decisión nueva.
+      const { data: iguales } = await supabase.from('pedidos_insumos_items')
+        .select('id, item, panol, pedidos_insumos!inner(estado)').not('panol', 'is', null)
+        .in('pedidos_insumos.estado', ['pendiente', 'en_compra']);
+      const ids = (iguales || []).filter(x => PAN.normPanol(x.item) === clave).map(x => x.id);
+      if (ids.length) await supabase.from('pedidos_insumos_items').update({ panol: null }).in('id', ids);
+    } else {
+      const { error: eU } = await supabase.from('pedidos_insumos_items').update({ panol: b.panol }).eq('id', it.id);
+      if (eU) throw eU;
+    }
+    console.log(`[insumos] "${it.item}" → ${b.panol}${b.recordar !== false ? ' (regla)' : ''} por ${req.usuario}`);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('item-panol:', err.message || err);
+    res.status(500).json({ error: 'No pude mover el ítem (¿corriste el SQL de pañoles?)' });
+  }
+});
+
+// Lo que ya se decidió: lista de reglas, y cambiar/borrar una.
+router.get('/api/insumos/reglas', auth, async (req, res) => {
+  try {
+    const { data, error } = await supabase.from('insumos_panol_reglas')
+      .select('clave, panol, creado_por, created_at').order('created_at', { ascending: false });
+    if (error) throw error;
+    res.json(data || []);
+  } catch (err) {
+    console.error('insumos reglas:', err.message);
+    res.status(500).json({ error: 'No pude traer las reglas (¿corriste el SQL de pañoles?)' });
+  }
+});
+// body: { clave, panol }  ·  panol vacío = borrar la regla (vuelve a lo automático)
+router.post('/api/insumos/regla', auth, async (req, res) => {
+  try {
+    const clave = PAN.normPanol((req.body || {}).clave);
+    const panol = (req.body || {}).panol;
+    if (!clave) return res.status(400).json({ error: 'Falta el insumo' });
+    if (!panol) {
+      const { error } = await supabase.from('insumos_panol_reglas').delete().eq('clave', clave);
+      if (error) throw error;
+    } else {
+      if (!PAN.PANOLES.includes(panol)) return res.status(400).json({ error: 'Pañol inválido' });
+      const { error } = await supabase.from('insumos_panol_reglas')
+        .upsert({ clave, panol, creado_por: req.usuario || 'panel', created_at: new Date().toISOString() }, { onConflict: 'clave' });
+      if (error) throw error;
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('insumos regla:', err.message);
+    res.status(500).json({ error: 'No pude guardar la regla' });
+  }
+});
+
+// Fotos que mandó el capataz por WhatsApp (bucket repuestos, carpeta insumos/).
+router.get('/api/insumos/:id/fotos', auth, async (req, res) => {
+  try {
+    const { data: p } = await supabase.from('pedidos_insumos').select('fotos').eq('id', req.params.id).single();
+    const rutas = (p && Array.isArray(p.fotos)) ? p.fotos : [];
+    const out = [];
+    for (const f of rutas) {
+      const ruta = typeof f === 'string' ? f : (f && f.ruta);
+      if (!ruta) continue;
+      const { data, error } = await supabase.storage.from('repuestos').createSignedUrl(ruta, 3600);
+      if (!error && data) out.push({ url: data.signedUrl, nota: (f && f.nota) || '', at: (f && f.at) || null });
+    }
+    res.json(out);
+  } catch (err) {
+    console.error('insumos fotos:', err.message);
+    res.json([]);
+  }
+});
+
+// Filas de lo entregado (una por insumo) para el informe PDF / Excel.
+// query: desde, hasta (YYYY-MM-DD, por fecha de entrega), panoles=logistica,hys,
+//        objetivo, capataz (nombres), incluir=entregado|todo|faltantes, formato=json|xlsx
+function filasInforme(pedidos, f) {
+  const filas = [];
+  const dia = iso => iso ? new Date(iso).toLocaleDateString('sv-SE', { timeZone: 'America/Argentina/Cordoba' }) : null;
+  pedidos.forEach(p => {
+    if (p.estado === 'cancelado') return;
+    const objetivo = p.objetivos ? p.objetivos.nombre : (p.objetivo_texto || '—');
+    const capataz = p.capataces ? p.capataces.nombre : '—';
+    if (f.objetivo && objetivo !== f.objetivo) return;
+    if (f.capataz && capataz !== f.capataz) return;
+    (p.pedidos_insumos_items || []).forEach(i => {
+      const k = i.panol_ef;
+      if (f.panoles.length && !f.panoles.includes(k)) return;
+      const g = p.pan[k] || {};
+      const entregadoPanol = g.estado === 'entregado';
+      const falto = entregadoPanol && i.entregado === false;
+      const entregado = entregadoPanol && !falto;
+      const fEnt = entregadoPanol ? dia(g.entregado_at || p.entregado_at) : null;
+      const fPed = dia(p.created_at);
+      if (f.incluir === 'entregado' && !entregado) return;
+      if (f.incluir === 'faltantes' && !falto) return;
+      // El rango mira la fecha de entrega; lo no entregado, la del pedido.
+      const ref = fEnt || fPed;
+      if (f.desde && (!ref || ref < f.desde)) return;
+      if (f.hasta && (!ref || ref > f.hasta)) return;
+      filas.push({
+        panol: k, panol_nombre: PAN.NOMBRE_PANOL[k] || k,
+        estado: falto ? 'Faltó' : entregado ? 'Entregado' : (PAN.NOMBRE_ESTADO[g.estado] || 'Pendiente'),
+        entregado: fEnt, pedido: fPed,
+        demora: (fEnt && fPed) ? Math.max(0, Math.round((new Date(fEnt) - new Date(fPed)) / 86400000)) : null,
+        objetivo, capataz, insumo: i.item,
+        cantidad: entregado ? (i.cantidad_entregada || i.cantidad || '') : (i.cantidad || ''),
+        fecha_estimada: g.fecha_estimada || null, entrego: g.por || '',
+      });
+    });
+  });
+  filas.sort((a, b) => String(a.entregado || a.pedido).localeCompare(String(b.entregado || b.pedido)) || a.objetivo.localeCompare(b.objetivo));
+  return filas;
+}
+router.get('/api/insumos/exportar', auth, async (req, res) => {
+  try {
+    const rxF = /^\d{4}-\d{2}-\d{2}$/;
+    const f = {
+      desde: rxF.test(req.query.desde || '') ? req.query.desde : null,
+      hasta: rxF.test(req.query.hasta || '') ? req.query.hasta : null,
+      panoles: String(req.query.panoles || '').split(',').filter(k => PAN.PANOLES.includes(k) || k === PAN.SIN),
+      objetivo: String(req.query.objetivo || ''), capataz: String(req.query.capataz || ''),
+      incluir: ['entregado', 'todo', 'faltantes'].includes(req.query.incluir) ? req.query.incluir : 'entregado',
+    };
+    const [{ data, error }, reglas] = await Promise.all([
+      supabase.from('pedidos_insumos').select('*, pedidos_insumos_items(*), capataces(nombre), objetivos(nombre)').order('created_at', { ascending: true }),
+      PAN.cargarReglas(supabase)]);
+    if (error) throw error;
+    const filas = filasInforme((data || []).map(p => PAN.anotarPedido(p, reglas)), f);
+    if (req.query.formato !== 'xlsx') return res.json({ filtros: f, filas });
+
+    const ar = d => d ? d.split('-').reverse().join('/') : '';
+    const detalle = [['Pañol', 'Estado', 'Entregado', 'Objetivo', 'Capataz', 'Insumo', 'Cantidad', 'Pedido', 'Demora (días)', 'Fecha estimada', 'Entregó']]
+      .concat(filas.map(r => [r.panol_nombre, r.estado, ar(r.entregado), r.objetivo, r.capataz, r.insumo, r.cantidad, ar(r.pedido), r.demora, ar(r.fecha_estimada), r.entrego]));
+    const tot = {};
+    filas.forEach(r => { const k = r.panol_nombre + '|' + PAN.normPanol(r.insumo); const o = tot[k] || (tot[k] = { p: r.panol_nombre, i: r.insumo, n: 0, obj: new Set() }); o.n++; o.obj.add(r.objetivo); });
+    const totales = [['Pañol', 'Insumo', 'Veces', 'Objetivos']]
+      .concat(Object.values(tot).sort((a, b) => a.p.localeCompare(b.p) || b.n - a.n).map(o => [o.p, o.i, o.n, [...o.obj].join(', ')]));
+    const buf = xlsx([
+      { nombre: 'Detalle', filas: detalle, anchos: [12, 12, 12, 30, 22, 38, 12, 12, 14, 14, 14] },
+      { nombre: 'Totales por insumo', filas: totales, anchos: [12, 38, 8, 60] },
+    ]);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="insumos_${f.desde || 'inicio'}_${f.hasta || PAN.hoyCba()}.xlsx"`);
+    res.send(buf);
+  } catch (err) {
+    console.error('insumos exportar:', err.message || err);
+    res.status(500).json({ error: 'No pude armar el informe' });
+  }
+});
+
+// Avanzar la parte de UN pañol: estado, fecha estimada y entrega.
+// body: { panol, estado?, fecha_estimada?, items?:[{id, entregado, cantidad}] }
+//  · fecha_estimada: 'YYYY-MM-DD' o '' para borrarla.
+//  · estado 'listo'     → le avisa al capataz que pase a retirar.
+//  · estado 'entregado' → marca los ítems de ese pañol (items: lo destildado
+//    queda como faltante) y avisa. Si ya entregaron todos, cierra el pedido.
+router.post('/api/insumos/:id/panol', auth, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const k = b.panol;
+    if (!PAN.PANOLES.includes(k)) return res.status(400).json({ error: 'Pañol inválido' });
+    const [{ data: p, error }, reglas] = await Promise.all([
+      supabase.from('pedidos_insumos').select('*, capataces(nombre,telefono), objetivos(nombre), pedidos_insumos_items(*)').eq('id', req.params.id).single(),
+      PAN.cargarReglas(supabase)]);
+    if (error || !p) return res.status(404).json({ error: 'Pedido inexistente' });
+    if (p.estado === 'cancelado') return res.status(422).json({ error: 'El pedido está cancelado.' });
+    const an = PAN.anotarPedido(p, reglas);
+    const todosMios = an.pedidos_insumos_items.filter(i => i.panol_ef === k);
+    if (!todosMios.length) return res.status(422).json({ error: 'Ese pañol no tiene ítems en este pedido.' });
+    // Lo que ya se entregó (o faltó) en una entrega anterior no se vuelve a tocar ni a avisar.
+    const sinMarcar = todosMios.filter(i => i.entregado == null);
+    const mios = sinMarcar.length ? sinMarcar : todosMios;
+    const actual = an.pan[k].estado;
+    if (actual === 'entregado' && b.estado && b.estado !== 'entregado') return res.status(422).json({ error: 'Ese pañol ya entregó su parte.' });
+
+    const ahora = new Date().toISOString();
+    const g = { ...((p.panoles && p.panoles[k]) || {}) };
+    if (b.fecha_estimada !== undefined) {
+      const fe = String(b.fecha_estimada || '');
+      if (fe && !/^\d{4}-\d{2}-\d{2}$/.test(fe)) return res.status(400).json({ error: 'Fecha inválida' });
+      g.fecha_estimada = fe || null;
+    }
+    const cambiaEstado = b.estado && b.estado !== actual;
+    if (b.estado) {
+      if (!PAN.ESTADOS.includes(b.estado)) return res.status(400).json({ error: 'Estado inválido' });
+      if (cambiaEstado || an.pan[k].reabierto) { g.estado = b.estado; g.estado_desde = ahora; g.por = req.usuario || 'panel'; }
+    }
+
+    let faltantes = [], entregados = mios;
+    if (cambiaEstado && b.estado === 'entregado') {
+      g.entregado_at = ahora;
+      const marcas = {};
+      (Array.isArray(b.items) ? b.items : []).forEach(x => { marcas[String(x.id)] = x; });
+      entregados = [];
+      const cambios = mios.map(i => {
+        const m = marcas[String(i.id)] || {};
+        const ent = m.entregado !== false;
+        const cant = m.cantidad !== undefined ? (String(m.cantidad || '').trim() || null) : (i.cantidad || null);
+        (ent ? entregados : faltantes).push({ ...i, cantidad: cant });
+        return { id: i.id, ent, cant };
+      });
+      if (!entregados.length) return res.status(422).json({ error: 'No tildaste ningún ítem. Si no se entrega nada, dejalo pendiente.' });
+      for (const c of cambios) {
+        await supabase.from('pedidos_insumos_items')
+          .update({ entregado: c.ent, cantidad: c.cant, cantidad_entregada: c.ent ? c.cant : null }).eq('id', c.id);
+      }
+      // p refleja lo recién marcado: lo usa el chequeo de "pedido completo"
+      p.pedidos_insumos_items = p.pedidos_insumos_items.map(i => {
+        const c = cambios.find(z => z.id === i.id);
+        return c ? { ...i, entregado: c.ent } : i;
+      });
+    }
+
+    const panoles = { ...(p.panoles || {}), [k]: g };
+    const patch = { panoles };
+    let completo = false;
+    if (cambiaEstado && b.estado === 'entregado' && PAN.pedidoCompleto(p, reglas, panoles)) {
+      completo = true;
+      const { data: finales } = await supabase.from('pedidos_insumos_items').select('entregado').eq('pedido_id', p.id);
+      patch.estado = 'entregado';
+      patch.entregado_at = ahora;
+      patch.entrega_completa = !(finales || []).some(i => i.entregado === false);
+    }
+    const { error: eU } = await supabase.from('pedidos_insumos').update(patch).eq('id', p.id);
+    if (eU) throw eU;
+
+    // Avisos al capataz: cuando está listo para retirar y cuando se entrega.
+    let notificado = false;
+    const tel = p.capataces && p.capataces.telefono;
+    if (cambiaEstado && tel && (b.estado === 'listo' || b.estado === 'entregado')) {
+      const obj = p.objetivos ? p.objetivos.nombre : (p.objetivo_texto || '—');
+      const lista = entregados.map(i => `• ${i.item}${i.cantidad ? ' — ' + i.cantidad : ''}`).join('\n');
+      const falta = faltantes.length ? `\n⚠️ *No disponible por ahora:*\n${faltantes.map(i => `• ${i.item}`).join('\n')}\n` : '';
+      const nom = PAN.NOMBRE_PANOL[k];
+      notificado = await notificarCapataz(tel, b.estado === 'listo'
+        ? `📦 *${nom}: listo para retirar*\n\n📍 Objetivo: ${obj}\n\n${lista}\n\nPasá a retirarlo por el pañol de ${nom}. ✅\n\n_EcoService · ${nom}_`
+        : `✅ *${nom}: entregado*\n\n📍 Objetivo: ${obj}\n\n${lista}\n${falta}` +
+          (completo ? `\nCon esto tu pedido quedó completo.` : `\nEl resto del pedido sigue en curso.`) + `\n\n_EcoService · ${nom}_`);
+    }
+    console.log(`[insumos] pedido ${p.id} · ${k} → ${b.estado || 'fecha ' + (g.fecha_estimada || '—')} por ${req.usuario}${completo ? ' (pedido completo)' : ''}`);
+    res.json({ ok: true, completo, notificado, avisar: cambiaEstado && (b.estado === 'listo' || b.estado === 'entregado') });
+  } catch (err) {
+    console.error('insumo panol:', err.message || err);
+    const falta = /panoles|column/i.test(String(err && err.message));
+    res.status(500).json({ error: falta ? 'Falta correr el SQL de pañoles (columna panoles)' : 'No pude actualizar el pañol' });
+  }
+});
+
 // Marcar un insumo como COMPRADO en todos los pedidos pendientes que lo piden.
 // La agrupación es por nombre normalizado (sin mayúsculas/acentos): "Guantes"
 // y "guantes " son el mismo ítem. body: { item, comprado:true|false }

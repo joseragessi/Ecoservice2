@@ -1,4 +1,4 @@
-const PANEL_BUILD = '2026-12-02c · insumos: acreditar a un objetivo';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
+const PANEL_BUILD = '2026-12-12 · insumos por pañol: panel, estados, fotos, exportar';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
  
 // ── AUTO-ACTUALIZACIÓN (10-ago) ──────────────────────────────────────────────
 // Antes de esto, cada subida al repo obligaba a hacer Ctrl+Shift+R en cada
@@ -75,8 +75,7 @@ const uiPrompt=(cuerpo,valor,titulo)=>uiDialog({titulo:titulo||'',cuerpo,input:v
 let token = localStorage.getItem('eco_token') || null;
 let objetivos = [];
 let insumosData = [], facturasData = [], repData = [], mecanicos = [];
-let filtroIns = '', combMes = '';
-let insumoEntrega = null;   // pedido en el modal de entrega
+let filtroIns = 'activos', combMes = '';
 let repFEstado = '', repFPrio = '', repFMec = '', repFObj = '', repFCap = '';
 let repFQ = '';   // buscador de Reparaciones→Resumen
 let repFIngreso = '';   // '' | sin | en  — filtro por ingreso al taller
@@ -1241,215 +1240,295 @@ async function vDashboard(view){
  
 /* ===== Insumos ===== */
 /* ===== Insumos · Indicadores ===== */
-let insTab='resumen', insIndPer='';
-function tabsIns(){return `<div class="toggle-imp" style="margin-bottom:16px">
-  <button class="${insTab==='resumen'?'on':''}" onclick="insTab='resumen';go('insumos')">Resumen</button>
-  <button class="${insTab==='compra'?'on':''}" onclick="insTab='compra';go('insumos')">Qué comprar</button>
-  <button class="${insTab==='indicadores'?'on':''}" onclick="insTab='indicadores';go('insumos')">Indicadores</button>
-</div>`;}
- 
-function vInsInd(view,todas){
-  const meses=[...new Set(todas.map(p=>mesDe(p.created_at)))].filter(m=>m!=='sin fecha').sort().reverse();
-  const fs=insIndPer?todas.filter(p=>mesDe(p.created_at)===insIndPer):todas;
-  const pend=fs.filter(p=>p.estado==='pendiente'||p.estado==='en_compra');
-  const entreg=fs.filter(p=>p.estado==='entregado');
-  const items=fs.flatMap(p=>p.pedidos_insumos_items||[]);
-  // Top materiales: normalizados a minúsculas para juntar "Nafta" y "nafta"
-  const mat={};items.forEach(i=>{const k=String(i.item||'').trim().toLowerCase();
-    if(k)mat[k]=(mat[k]||0)+1;});
-  const topMat=Object.entries(mat).map(([nombre,valor])=>({nombre,valor})).sort((a,b)=>b.valor-a.valor);
-  const porObj={};fs.forEach(p=>{const k=p.objetivos?p.objetivos.nombre:(p.objetivo_texto||'Sin asignar');
-    porObj[k]=(porObj[k]||0)+1;});
-  const topObj=Object.entries(porObj).map(([nombre,valor])=>({nombre,valor})).sort((a,b)=>b.valor-a.valor);
-  const porMes={};todas.forEach(p=>{const m=mesDe(p.created_at);if(m==='sin fecha')return;
-    porMes[m]=porMes[m]||{pedidos:0,items:0,entregados:0};porMes[m].pedidos++;
-    porMes[m].items+=(p.pedidos_insumos_items||[]).length;
-    if(p.estado==='entregado')porMes[m].entregados++;});
-  const evol=Object.entries(porMes).sort((a,b)=>a[0].localeCompare(b[0]));
-  view.innerHTML=`
-  <div class="view-head"><div><div class="view-title">Insumos · Indicadores</div>
-    <div class="view-desc">Qué se pide, cuánto y desde dónde</div></div>
-    <select class="busca" style="width:auto" onchange="insIndPer=this.value;go('insumos')">
-      <option value="">Todo el período</option>
-      ${meses.map(m=>`<option value="${m}" ${m===insIndPer?'selected':''}>${mesStk(m)}</option>`).join('')}
-    </select></div>
-  ${tabsIns()}
-  <div class="kpis" style="grid-template-columns:repeat(4,1fr)">
-    <div class="kpi"><div class="kpi-label">Pedidos</div><div class="kpi-val">${fs.length}</div><div class="kpi-sub">${insIndPer?mesStk(insIndPer):'histórico'}</div></div>
-    <div class="kpi ${pend.length?'amber':'plain'}"><div class="kpi-label">Pendientes</div><div class="kpi-val ${pend.length?'amber':''}">${pend.length}</div><div class="kpi-sub">por entregar</div></div>
-    <div class="kpi plain"><div class="kpi-label">Entregados</div><div class="kpi-val green">${entreg.length}</div><div class="kpi-sub">${fs.length?Math.round(entreg.length*100/fs.length)+'% del total':'—'}</div></div>
-    <div class="kpi plain"><div class="kpi-label">Materiales pedidos</div><div class="kpi-val">${items.length}</div><div class="kpi-sub">${topMat.length} distintos</div></div>
-  </div>
-  <div class="grid g-2" style="margin-bottom:18px">
-    <div class="panel"><div class="panel-title">Materiales más pedidos</div>${barsGen(topMat,'var(--brote)',v=>v+' veces')}</div>
-    <div class="panel"><div class="panel-title">Pedidos por objetivo</div>${barsGen(topObj,'var(--diesel)',v=>v+' pedidos')}</div>
-  </div>
-  <div class="panel"><div class="panel-title">Evolución mensual</div>
-    <table style="font-size:12px"><thead><tr><th>Período</th><th class="num">Pedidos</th><th class="num">Materiales</th><th class="num">Entregados</th></tr></thead>
-    <tbody>${evol.map(([m,v])=>`<tr><td class="mono">${m}</td><td class="num">${v.pedidos}</td>
-      <td class="num">${v.items}</td><td class="num">${v.entregados}</td></tr>`).join('')||'<tr><td colspan="4" class="sub" style="padding:10px">Sin datos</td></tr>'}</tbody></table>
-  </div>`;
+/* ===== Insumos por pañol (12-dic) =====
+   Tres pestañas: Panel (qué está vencido, qué falta, qué está pendiente),
+   Pedidos (lista + detalle con un bloque por pañol) y Sin clasificar.
+   Cada pañol —Logística, RRHH, HyS— avanza SU parte del pedido:
+   pendiente → en compra → listo para retirar → entregado, con fecha estimada.
+   El servidor manda cada ítem con su pañol (panol_ef) y cada pedido con el
+   estado de cada pañol (pan). Ver panoles.js. */
+let insTab='panel';
+let insF={q:'',obj:'',cap:'',per:'90',pan:'',ent:''}, insRaw=[], insSelId=null;
+const INS_PAN={logistica:{n:'Logística',ic:'🧰',c:'#0F7A3F',bg:'#E8F6EE'},rrhh:{n:'RRHH',ic:'👕',c:'#3B6FC4',bg:'#E8F0FA'},
+  hys:{n:'HyS',ic:'🦺',c:'#C2410C',bg:'#FDEEE4'},sin:{n:'Sin clasificar',ic:'⚠',c:'#B9770E',bg:'#FCF3DE'}};
+const INS_ORD=['logistica','rrhh','hys','sin'];
+const INS_EST={pendiente:['Pendiente','#D64545','#FDECEC'],en_compra:['En compra','#B9770E','#FCF3DE'],
+  listo:['Listo p/ retirar','#3B6FC4','#E8F0FA'],entregado:['✓ Entregado','#0F7A3F','#E8F6EE'],cancelado:['Cancelado','#8A958D','#F1F3EF']};
+const INS_PASOS=['pendiente','en_compra','listo','entregado'];
+const insObj=p=>p.objetivos?p.objetivos.nombre:(p.objetivo_texto||'—');
+const insCap=p=>p.capataces?p.capataces.nombre:'';
+const insHoy=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'America/Argentina/Cordoba'});
+const insDM=d=>d?d.slice(8,10)+'/'+d.slice(5,7):'';
+const insDias=(a,b)=>Math.round((new Date(b+'T12:00:00')-new Date(a+'T12:00:00'))/864e5);
+const insHace=iso=>Math.max(0,Math.floor((Date.now()-new Date(iso))/864e5));
+const insNrm=t=>String(t||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\s+/g,' ').trim();
+const insBP=(k,corto)=>{const d=INS_PAN[k]||INS_PAN.sin;return `<span style="display:inline-block;font-size:10.5px;font-weight:700;border-radius:6px;padding:2px 7px;white-space:nowrap;background:${d.bg};color:${d.c}">${d.ic} ${corto||k==='hys'?d.n:d.n.toUpperCase()}</span>`;};
+const insBE=e=>{const d=INS_EST[e]||INS_EST.pendiente;return `<span class="mono" style="display:inline-block;font-size:11px;font-weight:600;border-radius:6px;padding:2px 8px;white-space:nowrap;background:${d[2]};color:${d[1]}">${d[0]}</span>`;};
+const insAbierta=g=>g&&g.estado!=='entregado'&&g.estado!=='cancelado';
+// Pañoles del pedido, en orden fijo; con filtro de pañol, solo ese.
+const insKs=(p,todos)=>INS_ORD.filter(k=>p.pan&&p.pan[k]&&(todos||!insF.pan||insF.pan===k));
+// Todas las partes abiertas (pedido × pañol): la unidad con la que se mide el panel.
+function insPartes(){
+  const out=[];
+  insRaw.forEach(p=>{if(p.estado==='cancelado')return;
+    INS_ORD.forEach(k=>{const g=p.pan&&p.pan[k];if(g&&insAbierta(g))out.push({p,k,g});});});
+  return out;
 }
- 
-// "Qué comprar": todos los pedidos pendientes juntos, agrupados por insumo.
-// Una sola pasada de compra cubre todo; el ✓ marca el ítem comprado en TODOS
-// los pedidos que lo incluyen (el pañol después entrega por objetivo, igual
-// que siempre). Los específicos (una sola aparición) quedan como línea propia.
-function normIns(t){return String(t||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim();}
-async function vInsCompra(view,datos){
-  const esPend=p=>p.estado==='pendiente'||p.estado==='en_compra';
-  const pends=(datos||[]).filter(esPend);
-  const grupos={};
-  pends.forEach(p=>{
-    const obj=p.objetivos?p.objetivos.nombre:(p.objetivo_texto||'—');
-    (p.pedidos_insumos_items||[]).forEach(i=>{
-      const k=normIns(i.item);if(!k)return;
-      const g=grupos[k]=grupos[k]||{nombre:i.item,n:0,objs:[],masViejo:null,comprados:0,cants:[]};
-      g.n++;g.objs.push(obj);
-      if(i.cantidad&&String(i.cantidad).trim()&&String(i.cantidad).trim()!=='1')g.cants.push(String(i.cantidad).trim());
-      if(i.comprado)g.comprados++;
-      const d=diasEntre(p.created_at,new Date().toISOString());
-      if(d!=null&&(g.masViejo==null||d>g.masViejo))g.masViejo=d;
-    });
-  });
-  const lista=Object.entries(grupos).map(([k,g])=>({k,...g,comprado:g.comprados>=g.n}))
-    .sort((a,b)=>(a.comprado?1:0)-(b.comprado?1:0)||b.n-a.n||(b.masViejo||0)-(a.masViejo||0));
-  const maxN=lista.length?Math.max(...lista.map(g=>g.n)):1;
-  const filas=lista.map(g=>{
-    const dias=g.masViejo!=null?Math.round(g.masViejo*10)/10:null;
-    const objsU=[...new Set(g.objs)];
-    return `<tr style="${g.comprado?'opacity:.5':''}">
-      <td><div style="font-weight:600">${g.nombre}${g.n===1?' <span class="badge b-amber" style="font-size:9.5px">específico</span>':''}${g.cants.length?` <span class="sub" style="font-size:11px">(${g.cants.join(' + ')})</span>`:''}</div>
-        ${g.n>1?`<div style="height:4px;background:var(--papel);border-radius:2px;margin-top:4px;max-width:140px"><div style="height:4px;width:${Math.max(6,Math.round(g.n*100/maxN))}%;background:var(--brote);border-radius:2px"></div></div>`:''}</td>
-      <td class="num mono" style="font-weight:600">${g.n}</td>
-      <td><span class="sub" style="font-size:11px">${objsU.slice(0,6).join(' · ')}${objsU.length>6?' <b>+'+(objsU.length-6)+'</b>':''}</span></td>
-      <td class="num mono" style="${dias>=3?'color:#854F0B;font-weight:600':''}">${dias!=null?dias+' d':'—'}</td>
-      <td class="num"><button class="mini-btn" style="${g.comprado?'color:var(--brote-2);border-color:var(--brote)':''}" onclick="insMarcarComprado('${g.k.replace(/'/g,"\\'")}',${g.comprado?'false':'true'})">${g.comprado?'✓ Comprado':'Marcar comprado'}</button></td>
-    </tr>`;}).join('');
-  view.innerHTML=`
-  <div class="view-head"><div><div class="view-title">Qué comprar</div>
-    <div class="view-desc">${pends.length} pedidos abiertos · ${lista.length} ítems distintos · el ✓ tilda el ítem en todos los pedidos que lo incluyen</div></div>
-    <button class="btn-salir" onclick="insCopiarLista()">📋 Copiar lista de compra</button></div>
-  ${tabsIns()}
-  ${lista.length?`<div class="panel"><table style="font-size:12.5px">
-    <thead><tr><th>Insumo</th><th class="num">Pedidos</th><th>Lo esperan</th><th class="num">Más viejo</th><th></th></tr></thead>
-    <tbody>${filas}</tbody></table></div>`
-    :'<div class="empty" style="height:200px"><div>No hay pedidos pendientes 🎉</div></div>'}`;
-  window.__insListaCompra=lista.filter(g=>!g.comprado).map(g=>'• '+g.nombre+(g.n>1?' ×'+g.n+' pedidos':'')+(g.cants.length?' ('+g.cants.join(' + ')+')':''));
+function tabsIns(){
+  const nSin=new Set(insPartes().filter(x=>x.k==='sin').flatMap(x=>x.p.pedidos_insumos_items.filter(i=>i.panol_ef==='sin').map(i=>insNrm(i.item)))).size;
+  const b=(k,l)=>`<button class="${insTab===k?'on':''}" onclick="insTab='${k}';insPintar()">${l}</button>`;
+  return `<div class="toggle-imp" style="margin-bottom:16px">${b('panel','Panel')}${b('pedidos','Pedidos')}${b('sin','Sin clasificar'+(nSin?' · '+nSin:''))}</div>`;
 }
-async function insMarcarComprado(clave,marcar){
+function insCabecera(){
+  return `<div class="view-head"><div><div class="view-title">Pedidos de insumos</div>
+      <div class="view-desc">Del pedido del capataz por WhatsApp hasta la entrega en cada pañol</div></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-left:auto">
+        <button class="btn ghost" onclick="insExportar()">⬇ Exportar</button>
+        <button class="btn" onclick="acrNuevo()">＋ Acreditar insumos</button></div></div>
+    ${tabsIns()}`;
+}
+async function vInsumos(view){
   try{
-    const r=await api('/api/insumos/comprar',{method:'POST',body:JSON.stringify({item:clave,comprado:marcar})});
-    toast(marcar?('Marcado comprado en '+r.actualizados+' pedido'+(r.actualizados===1?'':'s')+' ✓'):'Desmarcado');
-    go('insumos');
-  }catch(e){toast(e.message||'No pude marcar','error');}
+    insRaw=await api('/api/insumos');
+    if(!['panel','pedidos','sin'].includes(insTab))insTab='panel';
+    insPintar();
+  }catch(e){view.innerHTML=`<div class="cargando-v">No pude cargar los pedidos.</div>`;}
+}
+function insPintar(){
+  const view=document.getElementById('view');if(!view)return;
+  if(insTab==='panel')vInsPanel(view);
+  else if(insTab==='sin')vInsSin(view);
+  else insRender(view);
+}
+async function insRecargar(){
+  try{insRaw=await api('/api/insumos');}catch(e){}
+  insPintar();
+  if(insTab==='pedidos'&&insSelId){const ix=insumosData.findIndex(p=>p.id===insSelId);if(ix>=0)selInsumo(ix);}
+  if(typeof refrescarContadores==='function')refrescarContadores();
+}
+// Desde el Panel: abre Pedidos ya filtrado.
+function insIr(f){
+  insF={q:'',obj:'',cap:'',per:'todo',pan:'',ent:'',...f};
+  filtroIns=f.estado!==undefined?f.estado:'activos';insTab='pedidos';insSelId=null;insPintar();
+}
+
+/* ── Panel ─────────────────────────────────────────────────── */
+function vInsPanel(view){
+  const hoy=insHoy(), partes=insPartes(), reales=partes.filter(x=>x.k!=='sin');
+  const venc=reales.filter(x=>x.g.vencido), hoyV=reales.filter(x=>x.g.vence_hoy);
+  const pend=new Set(partes.map(x=>x.p.id));
+  const listos=reales.filter(x=>x.g.estado==='listo');
+  const sinFecha=reales.filter(x=>!x.g.fecha_estimada&&x.g.estado!=='listo');
+  const itemsSin=new Set(partes.filter(x=>x.k==='sin').flatMap(x=>x.p.pedidos_insumos_items.filter(i=>i.panol_ef==='sin').map(i=>insNrm(i.item))));
+  const masViejoListo=listos.reduce((m,x)=>Math.max(m,x.g.estado_desde?insHace(x.g.estado_desde):0),0);
+  const k=(t,n,d,col,borde,click,tip)=>`<div onclick="${click}" title="${tip}" style="background:#fff;border:1px solid var(--linea);${borde?'border-left:4px solid '+borde+';':''}border-radius:14px;padding:13px 14px;cursor:pointer">
+      <div style="font-size:10px;letter-spacing:.09em;text-transform:uppercase;color:var(--tinta-3);font-weight:700">${t}</div>
+      <div style="font-size:30px;font-weight:700;line-height:1.1;margin:5px 0 2px;font-variant-numeric:tabular-nums;color:${n?col:'var(--tinta-3)'}">${n}</div>
+      <div class="sub" style="font-size:11.5px">${d}</div></div>`;
+  // Cómo viene cada pañol (ítems sin entregar por paso)
+  const S=['#DDE3DE','#8CC3A4','#159B51'], ST=['#3d4a40','#123d24','#fff'];
+  const porPan=['logistica','rrhh','hys'].map(pk=>{
+    const ps=reales.filter(x=>x.k===pk);
+    const c=['pendiente','en_compra','listo'].map(e=>ps.filter(x=>x.g.estado===e).reduce((a,x)=>a+x.g.n,0));
+    const ent=insRaw.filter(p=>p.pan&&p.pan[pk]&&p.pan[pk].estado==='entregado'&&p.pan[pk].entregado_at&&insHace(p.pan[pk].entregado_at)<=30);
+    const dem=ent.length?ent.reduce((a,p)=>a+Math.max(0,Math.round((new Date(p.pan[pk].entregado_at)-new Date(p.created_at))/864e5)),0)/ent.length:null;
+    return {pk,c,tot:c[0]+c[1]+c[2],venc:ps.filter(x=>x.g.vencido).length,dem};
+  });
+  const maxTot=Math.max(1,...porPan.map(x=>x.tot));
+  const filaPan=x=>`<div onclick="insIr({pan:'${x.pk}'})" title="${INS_PAN[x.pk].n}: ${x.c[0]} pendientes · ${x.c[1]} en compra · ${x.c[2]} listos para retirar" style="display:grid;grid-template-columns:120px 1fr 170px;gap:12px;align-items:center;padding:9px 4px;border-top:1px solid var(--linea);cursor:pointer">
+      <span>${insBP(x.pk)}</span>
+      <div style="display:flex;gap:2px;height:26px;width:${x.tot?Math.max(6,x.tot/maxTot*100):0}%">${x.c.map((n,i)=>n?`<span style="flex:${n};min-width:22px;display:flex;align-items:center;justify-content:center;font-size:11.5px;font-weight:700;border-radius:4px;background:${S[i]};color:${ST[i]}">${n}</span>`:'').join('')}${x.tot?'':'<span class="sub" style="font-size:12px;white-space:nowrap">nada pendiente</span>'}</div>
+      <span style="font-size:12px">${x.venc?`<b style="color:var(--rojo)">${x.venc} vencido${x.venc===1?'':'s'}</b>`:'al día'}${x.dem!=null?' · demora '+(Math.round(x.dem*10)/10).toLocaleString('es-AR')+' d':''}</span></div>`;
+  // Qué falta comprar: ítems de partes que todavía no están listas
+  const falta={};
+  reales.filter(x=>x.g.estado==='pendiente'||x.g.estado==='en_compra').forEach(x=>{
+    x.p.pedidos_insumos_items.filter(i=>i.panol_ef===x.k&&!i.comprado).forEach(i=>{
+      const key=x.k+'|'+insNrm(i.item);if(!insNrm(i.item))return;
+      const o=falta[key]||(falta[key]={item:String(i.item).trim(),k:x.k,n:0,obj:new Set(),viejo:0});
+      o.n++;o.obj.add(insObj(x.p));o.viejo=Math.max(o.viejo,insHace(x.p.created_at));});});
+  const faltaL=Object.values(falta).sort((a,b)=>b.n-a.n||b.viejo-a.viejo);
+  window._insFalta=faltaL;
+  const colD=d=>d>=7?'pendiente':d>=3?'en_compra':'entregado';
+  const li=(a,b,c,click)=>`<div onclick="${click}" style="display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;padding:8px 4px;border-top:1px solid var(--linea);font-size:12.5px;cursor:pointer">${a}${b}${c}</div>`;
+  // Lo más atrasado
+  const atras=venc.map(x=>({...x,d:insDias(x.g.fecha_estimada,hoy)})).sort((a,b)=>b.d-a.d);
+  // Pendientes por objetivo
+  const po={};partes.forEach(x=>{const o=insObj(x.p);(po[o]=po[o]||new Set()).add(x.p.id);});
+  let poL=Object.entries(po).map(([o,s])=>({o,n:s.size})).sort((a,b)=>b.n-a.n);
+  const resto=poL.slice(7);poL=poL.slice(0,7);
+  const maxO=Math.max(1,...poL.map(x=>x.n));
+  // Entregas por semana (lunes a domingo), últimas 8
+  const lunes=d=>{const x=new Date(d);x.setHours(12,0,0,0);x.setDate(x.getDate()-((x.getDay()+6)%7));return x.toLocaleDateString('sv-SE');};
+  const semanas=[];{const b=new Date();for(let i=7;i>=0;i--){const x=new Date(b);x.setDate(x.getDate()-7*i);semanas.push(lunes(x));}}
+  const entregados=insRaw.filter(p=>p.estado==='entregado'&&p.entregado_at);
+  const porSem=semanas.map(s=>entregados.filter(p=>lunes(p.entregado_at)===s).length);
+  const maxS=Math.max(1,...porSem);
+  const mes=hoy.slice(0,7), entMes=entregados.filter(p=>new Date(p.entregado_at).toLocaleDateString('sv-SE').slice(0,7)===mes);
+  const demMes=entMes.length?entMes.reduce((a,p)=>a+Math.max(0,Math.round((new Date(p.entregado_at)-new Date(p.created_at))/864e5)),0)/entMes.length:null;
+  const pan=(t,s,cuerpo)=>`<div class="panel" style="padding:14px 16px"><div style="font-weight:600;font-size:14px">${t}</div><div class="sub" style="font-size:11.5px;margin-bottom:10px">${s}</div>${cuerpo}</div>`;
+  view.innerHTML=insCabecera()+`
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:12px">
+      ${k('⛔ Vencidos',venc.length,'pasó la fecha estimada','var(--rojo)',venc.length?'var(--rojo)':'',"insIr({ent:'vencidas'})",'Ver los vencidos')}
+      ${k('⏰ Vencen hoy',hoyV.length,'hay que entregar hoy','var(--diesel)',hoyV.length?'var(--diesel)':'',"insIr({ent:'hoy'})",'Ver los que vencen hoy')}
+      ${k('Pendientes',pend.size,'pedidos sin entregar','var(--tinta)','',"insIr({})",'Ver todos los pendientes')}
+      ${k('Listos sin retirar',listos.length,listos.length?'el más viejo, hace '+masViejoListo+' d':'nada esperando retiro','var(--tinta)','',"insIr({estado:'listo'})",'Ver los listos para retirar')}
+      ${k('Sin fecha estimada',sinFecha.length,'falta cargar la fecha','var(--diesel)',sinFecha.length?'var(--diesel)':'',"insIr({ent:'sinfecha'})",'Ver los que no tienen fecha')}
+      ${k('Sin clasificar',itemsSin.size,'falta decir el pañol','var(--diesel)',itemsSin.size?'var(--diesel)':'',"insTab='sin';insPintar()",'Ir a Sin clasificar')}
+    </div>
+    <div style="margin-bottom:12px">${pan('Cómo viene cada pañol','Ítems sin entregar, según en qué paso están',
+      `<div style="display:flex;gap:14px;font-size:11.5px;color:var(--tinta-3);margin-bottom:8px">${['Pendiente','En compra','Listo para retirar'].map((l,i)=>`<span><i style="display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px;background:${S[i]}"></i>${l}</span>`).join('')}</div>${porPan.map(filaPan).join('')}`)}</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:12px;margin-bottom:12px">
+      ${pan('Qué falta comprar','Insumos pendientes, sumando todos los pedidos · los más pedidos primero',
+        (faltaL.length?faltaL.slice(0,8).map((f,ix)=>li(
+          `<span><b>${escStk(f.item)}</b> ${insBP(f.k,true)}<div class="sub" style="font-size:11px">${escStk([...f.obj].slice(0,3).join(', '))}${f.obj.size>3?' y '+(f.obj.size-3)+' más':''}</div></span>`,
+          `<span class="sub">${f.n} pedido${f.n===1?'':'s'}</span>`,
+          `<span class="mono" style="font-size:11px;font-weight:600;border-radius:6px;padding:2px 8px;background:${INS_EST[colD(f.viejo)][2]};color:${INS_EST[colD(f.viejo)][1]}">hace ${f.viejo} d</span>`,
+          `insIr({q:window._insFalta[${ix}].item,pan:'${f.k}'})`)).join('').replace('border-top:1px solid var(--linea);','')
+          :'<div class="sub">No hay nada pendiente de compra.</div>')
+        +(faltaL.length?`<div style="margin-top:10px;display:flex;gap:10px;align-items:center"><button class="btn ghost" style="padding:6px 12px;font-size:12px" onclick="insCopiarLista()">📋 Copiar lista de compra (${faltaL.length})</button>${faltaL.length>8?'<span class="sub" style="font-size:11.5px">se muestran los 8 más pedidos</span>':''}</div>`:''))}
+      ${pan('Lo más atrasado','Partes de pedidos vencidas, de la peor a la mejor',
+        atras.length?atras.slice(0,7).map(x=>li(
+          `<span><b>${escStk(insObj(x.p))}</b><div class="sub" style="font-size:11px">${escStk(insCap(x.p))}${insCap(x.p)?' · ':''}${escStk(x.p.pedidos_insumos_items.filter(i=>i.panol_ef===x.k).map(i=>i.item).slice(0,3).join(', '))}</div></span>`,
+          insBP(x.k,true),`<span class="mono" style="font-size:12px;font-weight:700;color:var(--rojo);white-space:nowrap">vencido ${x.d} d</span>`,
+          `insIrPedido('${x.p.id}')`)).join('').replace('border-top:1px solid var(--linea);','')
+        :'<div class="sub">No hay nada vencido. ✓</div>')}
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:12px">
+      ${pan('Pedidos pendientes por objetivo','Quién está esperando más',
+        poL.length?poL.map(x=>`<div onclick="insIr({obj:this.dataset.o})" data-o="${escStk(x.o).replace(/"/g,'&quot;')}" title="${escStk(x.o)}: ${x.n} pendiente${x.n===1?'':'s'}" style="display:grid;grid-template-columns:170px 1fr 34px;gap:10px;align-items:center;padding:5px 4px;font-size:12.5px;cursor:pointer">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escStk(x.o)}</span><div><div style="height:14px;border-radius:0 4px 4px 0;background:#159B51;width:${x.n/maxO*100}%"></div></div><b style="text-align:right">${x.n}</b></div>`).join('')
+          +(resto.length?`<div style="display:grid;grid-template-columns:170px 1fr 34px;gap:10px;align-items:center;padding:5px 4px;font-size:12.5px"><span class="sub">Otros ${resto.length} objetivos</span><div><div style="height:14px;border-radius:0 4px 4px 0;background:#C9CFCB;width:${Math.min(100,resto.reduce((a,x)=>a+x.n,0)/maxO*100)}%"></div></div><b style="text-align:right">${resto.reduce((a,x)=>a+x.n,0)}</b></div>`:'')
+        :'<div class="sub">No hay pedidos pendientes.</div>')}
+      ${pan('Entregas por semana','Pedidos entregados completos · últimas 8 semanas'+(demMes!=null?` · demora promedio de este mes: <b style="color:var(--tinta)">${(Math.round(demMes*10)/10).toLocaleString('es-AR')} días</b>`:''),
+        `<div style="display:flex;align-items:flex-end;gap:10px;height:130px;border-bottom:1px solid var(--linea);padding:0 4px">${porSem.map((n,i)=>`<div title="Semana del ${insDM(semanas[i])}: ${n} entrega${n===1?'':'s'}${i===7?' (en curso)':''}" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px;font-size:11px;font-weight:700">${n||''}<i style="display:block;width:100%;max-width:34px;border-radius:4px 4px 0 0;height:${n?Math.max(3,n/maxS*100):1}px;background:${i===7?'#8CC3A4':'#159B51'}"></i></div>`).join('')}</div>
+         <div style="display:flex;gap:10px;padding:4px 4px 0;font-size:10.5px;color:var(--tinta-3)">${semanas.map(s=>`<span style="flex:1;text-align:center">${insDM(s)}</span>`).join('')}</div>
+         <div class="sub" style="font-size:11px;margin-top:6px">La última barra, más clara, es la semana en curso.</div>`)}
+    </div>`;
+}
+function insIrPedido(id){
+  insF={q:'',obj:'',cap:'',per:'todo',pan:'',ent:''};filtroIns='';insTab='pedidos';insSelId=id;insPintar();
+  const ix=insumosData.findIndex(p=>p.id===id);if(ix>=0)selInsumo(ix);
 }
 function insCopiarLista(){
-  const l=window.__insListaCompra||[];
-  if(!l.length){toast('No queda nada por comprar 🎉');return;}
+  const l=(window._insFalta||[]).map(f=>'• '+f.item+' ('+f.n+' pedido'+(f.n===1?'':'s')+' · '+INS_PAN[f.k].n+')');
+  if(!l.length)return;
   navigator.clipboard.writeText('LISTA DE COMPRA · '+fechaAR(new Date().toISOString())+'\n'+l.join('\n'))
     .then(()=>toast('Lista copiada ('+l.length+' ítems) — pegala en WhatsApp o donde quieras'))
     .catch(()=>toast('No pude copiar','error'));
 }
-// Filtros de Insumos (18-nov, José): misma barra que Reparaciones.
-// Período por defecto 90 días: antes la lista era larga y los pedidos
-// viejos (4 Hojas de octubre) no se encontraban.
-let insF={q:'',obj:'',cap:'',per:'90'}, insRaw=[];
-async function vInsumos(view){
-  try{
-    insRaw=await api('/api/insumos');
-    if(insTab==='indicadores'){insumosData=insRaw;vInsInd(view,insRaw);return;}
-    if(insTab==='compra'){insumosData=insRaw;vInsCompra(view,insRaw);return;}
-    insRender(view);
-  }catch(e){view.innerHTML=`<div class="cargando-v">No pude cargar los pedidos.</div>`;}
-}
+
+/* ── Pedidos ───────────────────────────────────────────────── */
 function insBuscar(v){
   insF.q=v;insRender(document.getElementById('view'));
   setTimeout(()=>{const i=document.getElementById('ins-q');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},0);
 }
-function insLimpiar(){insF={q:'',obj:'',cap:'',per:'90'};filtroIns='';insRender(document.getElementById('view'));}
+function insLimpiar(){insF={q:'',obj:'',cap:'',per:'90',pan:'',ent:''};filtroIns='activos';insRender(document.getElementById('view'));}
+// Lo que se muestra de un pedido según el filtro de pañol: estado, fecha, vencido.
+function insResumen(p){
+  const ks=insKs(p), gs=ks.map(k=>p.pan[k]), ab=gs.filter(insAbierta);
+  const fechas=ab.map(g=>g.fecha_estimada).filter(Boolean).sort();
+  const menos=ab.length?INS_PASOS[Math.min(...ab.map(g=>INS_PASOS.indexOf(g.estado)))]:(p.estado==='cancelado'?'cancelado':'entregado');
+  return {ks,abierto:ab.length>0,estado:menos,fecha:fechas[0]||null,vencido:ab.some(g=>g.vencido),hoy:ab.some(g=>g.vence_hoy),
+    sinFecha:ab.some((g,i)=>!g.fecha_estimada&&g.estado!=='listo'&&ks[gs.indexOf(g)]!=='sin')};
+}
 function insRender(view){
-  const nrm=t=>String(t||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
-  const objDe=p=>p.objetivos?p.objetivos.nombre:(p.objetivo_texto||'—');
-  const capDe=p=>p.capataces?p.capataces.nombre:'';
-  const itemsDe=p=>(p.pedidos_insumos_items||[]).map(i=>i.item).join(', ');
-  // 'en_compra' quedó como estado legacy: en la UI cuenta como pendiente.
-  const esPend=p=>p.estado==='pendiente'||p.estado==='en_compra';
-  const pasaEstado=p=>!filtroIns||(filtroIns==='pendiente'?esPend(p)
-    :filtroIns==='entregado'?p.estado==='entregado'
-    :filtroIns==='faltantes'?(p.estado==='entregado'&&p.entrega_completa===false):true);
+  if(filtroIns===undefined||filtroIns===null)filtroIns='activos';
+  const hoy=insHoy();
+  const itemsDe=(p,ks)=>p.pedidos_insumos_items.filter(i=>ks.includes(i.panol_ef)).map(i=>i.item).join(', ');
   const desde=insF.per==='mes'?(()=>{const d=new Date();return new Date(d.getFullYear(),d.getMonth(),1).getTime();})()
     :insF.per==='todo'?0:Date.now()-Number(insF.per||90)*864e5;
-  const qs=nrm(insF.q).split(/\s+/).filter(Boolean);
-  const pasa=(p,salvo)=>new Date(p.created_at).getTime()>=desde&&
-    (salvo==='estado'||pasaEstado(p))&&
-    (salvo==='obj'||!insF.obj||objDe(p)===insF.obj)&&
-    (salvo==='cap'||!insF.cap||capDe(p)===insF.cap)&&
-    (!qs.length||(b=>qs.every(w=>b.includes(w)))(nrm([itemsDe(p),p.texto_original,objDe(p),capDe(p)].join(' '))));
-  const lista=insRaw.filter(p=>pasa(p));
-  insumosData=lista;   // selInsumo(ix) trabaja sobre lo que se ve
+  const qs=insNrm(insF.q).split(/\s+/).filter(Boolean);
+  const pasaEstado=(p,r)=>!filtroIns?true
+    :filtroIns==='activos'?r.abierto
+    :filtroIns==='faltantes'?(p.estado==='entregado'&&p.entrega_completa===false)
+    :filtroIns==='entregado'?(!r.abierto&&p.estado!=='cancelado'&&r.ks.some(k=>p.pan[k].estado==='entregado'))
+    :r.ks.some(k=>k!=='sin'&&p.pan[k].estado===filtroIns);
+  const en7=new Date(Date.now()+7*864e5).toLocaleDateString('sv-SE');
+  const pasaEnt=r=>!insF.ent?true:insF.ent==='vencidas'?r.vencido:insF.ent==='hoy'?r.hoy
+    :insF.ent==='semana'?(r.abierto&&r.fecha&&r.fecha<=en7):insF.ent==='sinfecha'?r.sinFecha:true;
+  const pasa=(p,salvo)=>{
+    if(insF.pan&&!(p.pan&&p.pan[insF.pan]))return false;
+    const r=insResumen(p);
+    return (new Date(p.created_at).getTime()>=desde||r.abierto)&&
+      (salvo==='estado'||pasaEstado(p,r))&&pasaEnt(r)&&
+      (salvo==='obj'||!insF.obj||insObj(p)===insF.obj)&&
+      (salvo==='cap'||!insF.cap||insCap(p)===insF.cap)&&
+      (!qs.length||(b=>qs.every(w=>b.includes(w)))(insNrm([itemsDe(p,r.ks),insObj(p),insCap(p)].join(' '))));};
+  const lista=insRaw.filter(p=>pasa(p)).map(p=>({p,r:insResumen(p)}));
+  // Primero lo abierto: vencidos, después por fecha estimada, después sin fecha (el más viejo arriba).
+  lista.sort((a,b)=>(b.r.abierto-a.r.abierto)||(a.r.abierto
+    ?((a.r.fecha||'9999')<(b.r.fecha||'9999')?-1:(a.r.fecha||'9999')>(b.r.fecha||'9999')?1:new Date(a.p.created_at)-new Date(b.p.created_at))
+    :new Date(b.p.entregado_at||b.p.created_at)-new Date(a.p.entregado_at||a.p.created_at)));
+  insumosData=lista.map(x=>x.p);
   const cuenta=(salvo,clave)=>{const c={};insRaw.filter(p=>pasa(p,salvo)).forEach(p=>{const k=clave(p);if(k)c[k]=(c[k]||0)+1;});return c;};
-  const cObj=cuenta('obj',objDe), cCap=cuenta('cap',capDe);
+  const cObj=cuenta('obj',insObj), cCap=cuenta('cap',insCap);
   if(insF.obj&&!cObj[insF.obj])cObj[insF.obj]=0;
   if(insF.cap&&!cCap[insF.cap])cCap[insF.cap]=0;
   const lbl='font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--tinta-3);font-weight:700';
-  const selF=(t,val,campo,c,todos)=>`<div style="display:flex;flex-direction:column;gap:3px;flex:1;min-width:160px">
+  const sel='padding:7px 9px;border-radius:8px;font:inherit;font-size:12.5px;';
+  const act=v=>`border:1px solid ${v?'var(--brote)':'var(--linea)'};background:${v?'var(--brote-soft)':'#fff'};${v?'color:var(--brote-2);font-weight:600;':''}`;
+  const selF=(t,val,campo,c)=>`<div style="display:flex;flex-direction:column;gap:3px;flex:1;min-width:150px">
       <label style="${lbl}">${t}</label>
-      <select onchange="insF.${campo}=this.value;insRender(document.getElementById('view'))" style="padding:7px 9px;border:1px solid ${val?'var(--brote)':'var(--linea)'};border-radius:8px;font:inherit;font-size:12.5px;background:${val?'var(--brote-soft)':'#fff'};color:${val?'var(--brote-2)':'inherit'};${val?'font-weight:600':''}">
-        <option value="">${todos}</option>
+      <select onchange="insF.${campo}=this.value;insRender(document.getElementById('view'))" style="${sel}${act(val)}">
+        <option value="">Todos</option>
         ${Object.keys(c).sort((a,b)=>a.localeCompare(b)).map(k=>`<option value="${escStk(k)}" ${val===k?'selected':''}>${escStk(k)} (${c[k]})</option>`).join('')}
       </select></div>`;
+  const seg=(ops,val,set)=>`<div style="display:flex;border:1px solid var(--linea);border-radius:8px;overflow:hidden;width:max-content;max-width:100%;flex-wrap:wrap">${ops.map(([v,l])=>`<span onclick="${set(v)};insRender(document.getElementById('view'))" style="cursor:pointer;padding:7px 11px;font-size:12px;white-space:nowrap;${val===v?'background:var(--brote);color:#fff;font-weight:700':''}">${l}</span>`).join('')}</div>`;
   const PER=[['mes','Este mes'],['30','Últimos 30 días'],['90','Últimos 90 días'],['todo','Todo']];
-  const est=[['','Todos'],['pendiente','Pendiente'],['entregado','Entregado'],['faltantes','Con faltantes']];
-  const act=[filtroIns&&[(est.find(e=>e[0]===filtroIns)||[,''])[1],"filtroIns=''"],
-    insF.q&&['"'+insF.q+'"',"insF.q=''"], insF.obj&&['Objetivo: '+insF.obj,"insF.obj=''"],
-    insF.cap&&['Capataz: '+insF.cap,"insF.cap=''"], insF.per!=='90'&&[(PER.find(x=>x[0]===insF.per)||[,''])[1],"insF.per='90'"]].filter(Boolean);
-  // Resaltado de lo buscado
+  const EST=[['activos','Activos'],['','Todos'],['pendiente','Pendiente'],['en_compra','En compra'],['listo','Listo para retirar'],['entregado','Entregado'],['faltantes','Con faltantes']];
+  const nSinP=insRaw.filter(p=>p.pan&&p.pan.sin&&insAbierta(p.pan.sin)).length;
   const marca=t=>{let h=escStk(t);if(!qs.length)return h;
-    const sinAc=nrm(h);let out='',i=0;
+    const sinAc=insNrm(h);if(sinAc.length!==h.length)return h;let out='',i=0;
     while(i<h.length){const w=qs.find(w=>sinAc.startsWith(w,i));
       if(w){out+='<mark style="background:#FFF1B8;padding:0 1px;border-radius:3px">'+h.slice(i,i+w.length)+'</mark>';i+=w.length;}else{out+=h[i];i++;}}
     return out;};
-  view.innerHTML=`
-    <div class="view-head"><div><div class="view-title">Pedidos de insumos</div>
-      <div class="view-desc">Del pedido del capataz por WhatsApp hasta la entrega en depósito</div></div>
-      <button class="btn" onclick="acrNuevo()">＋ Acreditar insumos</button></div>
-    ${tabsIns()}
+  const fechaCel=(p,r)=>{
+    if(!r.abierto){const pt=p.entregado_at?Math.max(0,Math.round((new Date(p.entregado_at)-new Date(p.created_at))/864e5)):null;
+      return `<span class="sub mono" style="font-size:12px">${pt!=null?'en '+pt+' d':'—'}</span>`;}
+    if(!r.fecha)return '<span class="sub mono" style="font-size:12px">— sin fecha</span>';
+    const d=insDias(r.fecha,hoy);
+    if(d>0)return `<span class="mono" style="font-size:12px;font-weight:700;color:var(--rojo);white-space:nowrap">${insDM(r.fecha)} · vencido ${d} d</span>`;
+    if(d===0)return `<span class="mono" style="font-size:12px;font-weight:700;color:var(--diesel);white-space:nowrap">${insDM(r.fecha)} · hoy</span>`;
+    return `<span class="mono" style="font-size:12px">${insDM(r.fecha)}</span>`;};
+  view.innerHTML=insCabecera()+`
     <div class="panel" style="padding:12px 14px;margin-bottom:12px">
+      <div style="display:flex;flex-direction:column;gap:3px;margin-bottom:10px"><label style="${lbl}">Pañol</label>
+        ${seg([['','Todos'],['logistica','🧰 Logística'],['rrhh','👕 RRHH'],['hys','🦺 HyS'],['sin','⚠ Sin clasificar'+(nSinP?' ('+nSinP+')':'')]],insF.pan,v=>`insF.pan='${v}'`)}</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
-        <div style="display:flex;flex-direction:column;gap:3px;flex:2;min-width:220px">
+        <div style="display:flex;flex-direction:column;gap:3px;flex:2;min-width:200px">
           <label style="${lbl}">Buscar</label>
-          <input id="ins-q" class="busca" style="font-size:12.5px;padding:7px 11px" placeholder="Insumo, objetivo, capataz…" value="${escStk(insF.q)}" oninput="insBuscar(this.value)"></div>
-        <div style="display:flex;flex-direction:column;gap:3px">
-          <label style="${lbl}">Estado</label>
-          <div style="display:flex;border:1px solid var(--linea);border-radius:8px;overflow:hidden">
-            ${est.map(([v,l])=>`<span onclick="filtroIns='${v}';insRender(document.getElementById('view'))" style="cursor:pointer;padding:7px 10px;font-size:12px;white-space:nowrap;${filtroIns===v?'background:var(--brote);color:#fff;font-weight:600':''}">${l}</span>`).join('')}
-          </div></div>
-        ${selF('Objetivo',insF.obj,'obj',cObj,'Todos')}
-        ${selF('Capataz',insF.cap,'cap',cCap,'Todos')}
-        <div style="display:flex;flex-direction:column;gap:3px;min-width:150px">
-          <label style="${lbl}">Período</label>
-          <select onchange="insF.per=this.value;insRender(document.getElementById('view'))" style="padding:7px 9px;border:1px solid ${insF.per!=='90'?'var(--brote)':'var(--linea)'};border-radius:8px;font:inherit;font-size:12.5px;background:${insF.per!=='90'?'var(--brote-soft)':'#fff'}">
-            ${PER.map(([v,l])=>`<option value="${v}" ${insF.per===v?'selected':''}>${l}</option>`).join('')}
-          </select></div>
+          <input id="ins-q" class="busca" style="font-size:12.5px;padding:7px 11px" placeholder="Insumo, objetivo, capataz…" value="${escStk(insF.q).replace(/"/g,'&quot;')}" oninput="insBuscar(this.value)"></div>
+        <div style="display:flex;flex-direction:column;gap:3px;min-width:150px"><label style="${lbl}">Estado</label>
+          <select onchange="filtroIns=this.value;insRender(document.getElementById('view'))" style="${sel}${act(filtroIns!=='activos')}">
+            ${EST.map(([v,l])=>`<option value="${v}" ${filtroIns===v?'selected':''}>${l}</option>`).join('')}</select></div>
+        ${selF('Objetivo',insF.obj,'obj',cObj)}
+        ${selF('Capataz',insF.cap,'cap',cCap)}
+        <div style="display:flex;flex-direction:column;gap:3px;min-width:140px"><label style="${lbl}">Período</label>
+          <select onchange="insF.per=this.value;insRender(document.getElementById('view'))" style="${sel}${act(insF.per!=='90')}">
+            ${PER.map(([v,l])=>`<option value="${v}" ${insF.per===v?'selected':''}>${l}</option>`).join('')}</select></div>
+        <div style="display:flex;flex-direction:column;gap:3px"><label style="${lbl}">Entrega</label>
+          ${seg([['','Todas'],['vencidas','Vencidas'],['hoy','Hoy'],['semana','Esta semana'],['sinfecha','Sin fecha']],insF.ent,v=>`insF.ent='${v}'`)}</div>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:10px;font-size:12px">
-        ${act.length?'<span class="sub">Filtrando:</span>'+act.map(([t,f])=>`<span onclick="${f};insRender(document.getElementById('view'))" title="sacar" style="cursor:pointer;background:var(--brote-soft);color:var(--brote-2);border-radius:999px;padding:3px 10px;font-weight:600">${escStk(t)} ✕</span>`).join('')
-          +'<a href="javascript:void 0" onclick="insLimpiar()" style="color:var(--tinta-3);margin-left:4px">limpiar todo</a>':'<span class="sub">Últimos 90 días · sin otros filtros</span>'}
+        <span class="sub">${insF.pan?'Pañol '+INS_PAN[insF.pan].n+' · se ven solo los ítems de ese pañol':'Todos los pañoles'} · los pedidos abiertos se muestran siempre, sin importar el período</span>
+        ${(insF.q||insF.obj||insF.cap||insF.pan||insF.ent||filtroIns!=='activos'||insF.per!=='90')?'<a href="javascript:void 0" onclick="insLimpiar()" style="color:var(--tinta-3)">limpiar filtros</a>':''}
         <span class="sub" style="margin-left:auto">${lista.length} de ${insRaw.length}</span></div>
     </div>
     <div class="split">
-      <div class="tablewrap"><table><thead><tr><th>Objetivo</th><th>Pedido</th><th style="width:92px">Fecha</th><th style="width:170px">Estado</th></tr></thead>
-        <tbody id="ins-body">${lista.length?lista.map((p,ix)=>{
-          const idx=p.estado==='entregado'?1:0;
-          const items=itemsDe(p);
-          const pt=puntualidadInsumo(p);
+      <div class="tablewrap"><table><thead><tr><th>Objetivo</th><th>Pedido${insF.pan?' (de este pañol)':''}</th><th style="width:150px">Estado</th><th style="width:150px">Entrega estimada</th><th style="width:54px;text-align:right">Hace</th></tr></thead>
+        <tbody id="ins-body">${lista.length?lista.map(({p,r},ix)=>{
+          const items=itemsDe(p,r.ks);
+          const otros=insF.pan?insKs(p,true).filter(k=>k!==insF.pan):[];
+          const nf=Array.isArray(p.fotos)?p.fotos.length:0;
+          const est=p.estado==='cancelado'?'<span class="badge b-red">cancelado</span>'
+            :(r.ks.length===1||!r.abierto)?insBE(!r.abierto?(p.entrega_completa===false?'entregado':'entregado'):p.pan[r.ks[0]].estado)+(p.estado==='entregado'&&p.entrega_completa===false?'<div class="sub" style="font-size:10.5px;color:var(--diesel);font-weight:600;margin-top:3px">⚠ con faltantes</div>':'')
+            :r.ks.map(k=>`<div style="display:flex;gap:4px;align-items:center;margin:2px 0" title="${INS_PAN[k].n}"><span style="font-size:12px">${INS_PAN[k].ic}</span>${k==='sin'?'<span class="mono" style="font-size:11px;font-weight:600;border-radius:6px;padding:2px 8px;background:#FCF3DE;color:#B9770E;white-space:nowrap">falta clasificar</span>':insBE(p.pan[k].estado)}</div>`).join('');
           return `<tr onclick="selInsumo(${ix})" data-ix="${ix}">
-            <td><div style="font-weight:600">${marca(objDe(p))}</div><div class="sub">${marca(capDe(p))}</div>${p.cargado_por?'<div style="margin-top:3px"><span title="Lo cargó '+escStk(p.cargado_por)+' desde el panel" style="display:inline-block;font-size:10.5px;font-weight:700;border-radius:6px;padding:1px 7px;background:#E8F0FA;color:#3B6FC4">cargado en panel</span></div>':''}</td>
-            <td>${items?marca(items):'—'}</td>
-            <td class="mono" style="font-size:12px">${fechaAR(p.created_at)}</td>
-            <td>${p.estado==='cancelado'?'<span class="badge b-red">cancelado</span>':railEstado(idx,2,false)+'<div class="sub mono" style="margin-top:5px">'+(p.estado==='entregado'?(p.entrega_completa===false?'<span style="color:var(--diesel);font-weight:600">⚠ Entregado con faltantes</span>':'<span style="color:var(--brote-2);font-weight:600">✓ Entregado completo</span>'):'Pendiente')+(pt?' · <span style="color:'+pt.color+';font-weight:600">'+pt.texto+'</span>':'')+'</div>'}</td></tr>`;}).join('')
-          :'<tr><td colspan="4"><div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/></svg><div>No hay pedidos con estos filtros.</div></div></td></tr>'}</tbody></table></div>
+            <td><div style="font-weight:600">${marca(insObj(p))}</div><div class="sub">${marca(insCap(p))}</div>${p.cargado_por?'<div style="margin-top:3px"><span title="Lo cargó '+escStk(p.cargado_por)+' desde el panel" style="display:inline-block;font-size:10.5px;font-weight:700;border-radius:6px;padding:1px 7px;background:#E8F0FA;color:#3B6FC4">cargado en panel</span></div>':''}</td>
+            <td>${items?marca(items):'—'}${nf?` <span title="${nf} foto${nf===1?'':'s'}" style="white-space:nowrap">📷 ${nf}</span>`:''}${otros.length?`<div class="sub" style="font-size:11px">+ ${otros.map(k=>p.pan[k].n+' de '+INS_PAN[k].n).join(' · ')}</div>`:''}</td>
+            <td>${est}</td><td>${fechaCel(p,r)}</td>
+            <td class="mono sub" style="font-size:12px;text-align:right">${insHace(p.created_at)}d</td></tr>`;}).join('')
+          :'<tr><td colspan="5"><div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/></svg><div>No hay pedidos con estos filtros.</div></div></td></tr>'}</tbody></table></div>
       <div class="side" id="ins-side"><div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/></svg><div>Elegí un pedido<br>para ver el detalle</div></div></div>
     </div>`;
 }
@@ -1535,113 +1614,319 @@ async function acrGuardar(){
     cerrarMaestro();acr=null;
     toast('Pedido acreditado y cargado como pendiente');
     if(!r.notificado)alert('Pedido cargado. Ojo: el aviso por WhatsApp no salió (el capataz no le escribió al bot en las últimas 24 hs o no tiene teléfono).');
-    insTab='resumen';vInsumos(document.getElementById('view'));
+    insTab='pedidos';vInsumos(document.getElementById('view'));
   }catch(e){acr.enviando=false;acrPintar();alert('No pude acreditar: '+(e.message||''));}
 }
-// Puntualidad de un pedido: entregado = días pedido→entrega; pendiente =
-// días esperando. Regla: hasta 2 días puntual (verde), 3-5 ámbar, más rojo.
-function puntualidadInsumo(p){
-  const D=86400000;
-  if(p.estado==='entregado'){
-    if(!p.entregado_at)return null;   // históricos sin fecha de entrega
-    const d=Math.max(0,Math.round((new Date(p.entregado_at)-new Date(p.created_at))/D));
-    return {dias:d,texto:d<=2?'en '+d+'d ✓':'en '+d+'d',color:d<=2?'var(--brote-2)':d<=5?'var(--diesel)':'var(--rojo)'};
-  }
-  if(p.estado==='cancelado')return null;
-  const d=Math.floor((Date.now()-new Date(p.created_at))/D);
-  if(d<=1)return null;
-  return {dias:d,texto:'hace '+d+'d',color:d<=2?'var(--tinta-3)':d<=5?'var(--diesel)':'var(--rojo)'};
-}
+/* ── Detalle del pedido: un bloque por pañol ───────────────── */
 function selInsumo(ix){
-  const p=insumosData[ix];
-  document.querySelectorAll('#ins-body tr').forEach(t=>t.classList.toggle('sel',+t.dataset.ix===ix));
-  const idx=p.estado==='entregado'?1:0;
-  const all=p.pedidos_insumos_items||[];
-  let items;
-  if(p.estado==='entregado'){
-    // Una línea por material del pedido: ✓ verde si se entregó (con la cantidad
-    // que salió) o ✕ ámbar si faltó. Así se ve pedido vs entregado de un vistazo.
-    items=all.map(i=>{
-      const ent=i.entregado!==false;
-      const cant=ent?(i.cantidad_entregada||i.cantidad||''):(i.cantidad||'');
-      return `<div class="mcard-row" style="${ent?'':'color:var(--diesel)'}">
-        <span>${ent?'<span style="color:var(--brote-2)">✓</span>':'<span style="color:var(--diesel)">✕</span>'} ${i.item}${ent?'':' <span style="font-size:11px">(faltó)</span>'}</span>
-        <b>${cant||(ent?'—':'')}</b></div>`;
-    }).join('');
-  }else{
-    items=all.map(i=>`<div class="mcard-row"><span>${i.item}</span><b>${i.cantidad||'—'}</b></div>`).join('');
-  }
-  let acc='';
-  if(p.estado!=='cancelado'&&p.estado!=='entregado')
-    acc=`<button class="btn" style="width:100%;justify-content:center" onclick="abrirEntrega(${ix})">Marcar entregado →</button>`;
-  const cancelar=(p.estado!=='cancelado'&&p.estado!=='entregado')?`<button class="btn ghost" style="width:100%;justify-content:center;margin-top:8px;color:var(--rojo);border-color:var(--rojo-soft)" onclick="cambiarInsumo('${p.id}','cancelado')">Cancelar pedido</button>`:'';
-  const estadoEntrega=p.estado==='entregado'
-    ? (p.entrega_completa===false
-        ? '<div style="background:var(--diesel-soft);color:#854F0B;border-radius:9px;padding:8px 12px;font-size:12.5px;font-weight:600;margin:10px 0">⚠ Se entregó con faltantes — revisá qué comprar</div>'
-        : '<div style="background:var(--brote-soft);color:var(--brote-2);border-radius:9px;padding:8px 12px;font-size:12.5px;font-weight:600;margin:10px 0">✓ Entregado completo</div>')
-    : '';
-  document.getElementById('ins-side').innerHTML=`
-    <div class="side-id">PEDIDO DE INSUMOS</div>
-    <div class="side-title">${p.objetivos?p.objetivos.nombre:(p.objetivo_texto||'—')}</div>
-    <div class="side-meta">Pedido por ${p.capataces?p.capataces.nombre:'—'} · ${fechaAR(p.created_at)}</div>
-    ${(()=>{const pt=puntualidadInsumo(p);
-      if(p.estado==='entregado'&&p.entregado_at)return `<div class="side-meta" style="margin-top:2px">Entregado el ${fechaAR(p.entregado_at)} · <b style="color:${pt?pt.color:'inherit'}">${pt?(pt.dias<=2?'puntual ('+pt.dias+'d)':'demorado ('+pt.dias+'d)'):''}</b></div>`;
-      if(pt&&p.estado!=='entregado')return `<div class="side-meta" style="margin-top:2px">Esperando <b style="color:${pt.color}">${pt.dias} día(s)</b></div>`;
-      return '';})()}
-    ${estadoEntrega}
-    ${p.estado==='cancelado'?'<span class="badge b-red">cancelado</span>':railEstado(idx,2,false)+railLabels(['Pendiente','Entregado'],idx)}
-    <div class="divider"></div>
-    <div class="field-l" style="margin-bottom:8px">${p.estado==='entregado'?'Pedido y entrega':'Materiales pedidos'}</div>${items||'<div class="sub">—</div>'}
-    <div class="divider"></div>${acc}${cancelar}`;
-}
-// Modal de entrega: se entrega lo tildado, con cantidades editables.
-// A veces no hay todo lo que pidieron — lo que se guarda (y lo que le llega
-// al capataz por WhatsApp) es lo que realmente sale del depósito.
-function abrirEntrega(ix){
   const p=insumosData[ix];if(!p)return;
-  insumoEntrega=p;
-  const items=p.pedidos_insumos_items||[];
-  document.getElementById('mm-titulo').textContent='Entregar · '+(p.objetivos?p.objetivos.nombre:(p.objetivo_texto||'—'));
+  insSelId=p.id;
+  document.querySelectorAll('#ins-body tr').forEach(t=>t.classList.toggle('sel',+t.dataset.ix===ix));
+  const hoy=insHoy(), ks=insKs(p,true);
+  const btn='padding:6px 11px;font-size:12px;border-radius:8px;border:0;font-weight:700;cursor:pointer;font-family:inherit;';
+  const gh='padding:6px 11px;font-size:12px;border-radius:8px;border:1px solid var(--linea);background:#fff;font-weight:600;cursor:pointer;font-family:inherit;color:var(--tinta)';
+  const bloque=k=>{
+    const d=INS_PAN[k], g=p.pan[k], items=p.pedidos_insumos_items.filter(i=>i.panol_ef===k);
+    const cerrado=g.estado==='entregado'||g.estado==='cancelado';
+    const mover=i=>cerrado?'':`<select onchange="insMoverItem('${i.id}',this.value);this.value=''" title="Mover a otro pañol" style="font-size:11px;border:1px solid var(--linea);border-radius:6px;padding:1px 4px;background:#fff;color:var(--tinta-3);max-width:74px">
+        <option value="">mover…</option>${['logistica','rrhh','hys'].filter(x=>x!==k).map(x=>`<option value="${x}|1">→ ${INS_PAN[x].n} (siempre)</option><option value="${x}|0">→ ${INS_PAN[x].n} (solo este pedido)</option>`).join('')}</select>`;
+    const filas=items.map(i=>{
+      if(g.estado==='entregado'){const ent=i.entregado!==false;
+        return `<div style="display:flex;justify-content:space-between;gap:8px;padding:4px 0;font-size:12.5px;border-bottom:1px dashed var(--linea);${ent?'':'color:var(--diesel)'}"><span>${ent?'<span style="color:var(--brote-2)">✓</span>':'✕'} ${escStk(i.item)}${ent?'':' <span style="font-size:11px">(faltó)</span>'}</span><b>${escStk(ent?(i.cantidad_entregada||i.cantidad||''):(i.cantidad||''))}</b></div>`;}
+      // Pañol reabierto: lo que ya se entregó antes queda tildado
+      if(i.entregado===true)return `<div style="display:flex;justify-content:space-between;gap:8px;padding:4px 0;font-size:12.5px;border-bottom:1px dashed var(--linea);color:var(--tinta-3)"><span><span style="color:var(--brote-2)">✓</span> ${escStk(i.item)} <span style="font-size:11px">(ya entregado)</span></span><b>${escStk(i.cantidad_entregada||i.cantidad||'')}</b></div>`;
+      return `<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:4px 0;font-size:12.5px;border-bottom:1px dashed var(--linea)"><span>${escStk(i.item)}</span><span style="display:flex;gap:6px;align-items:center;white-space:nowrap"><span class="sub">${escStk(i.cantidad||'')}</span>${mover(i)}</span></div>`;}).join('');
+    if(k==='sin'){
+      return `<div style="border:1px solid #F1DFA8;background:#FFFDF6;border-radius:12px;padding:12px;margin-top:10px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><span>${insBP(k)} <b style="font-size:13px">${items.length} ítem${items.length===1?'':'s'}</b></span></div>
+        <div class="sub" style="font-size:11.5px;margin-bottom:6px">Decí a qué pañol va cada uno. Queda guardado para la próxima.</div>
+        ${items.map(i=>`<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:5px 0;font-size:12.5px;border-bottom:1px dashed #F1DFA8"><span>${escStk(i.item)} <span class="sub">${escStk(i.cantidad||'')}</span></span>
+          <span style="display:flex;gap:4px">${['logistica','rrhh','hys'].map(x=>`<button onclick="insMoverItem('${i.id}','${x}|1')" title="Va a ${INS_PAN[x].n}" style="font-size:11px;font-weight:700;border-radius:7px;padding:3px 7px;border:1px solid var(--linea);background:#fff;color:${INS_PAN[x].c};cursor:pointer">${INS_PAN[x].ic} ${INS_PAN[x].n}</button>`).join('')}</span></div>`).join('')}</div>`;
+    }
+    const paso=INS_PASOS.indexOf(g.estado);
+    const dv=g.fecha_estimada?insDias(g.fecha_estimada,hoy):null;
+    const fecha=cerrado
+      ?(g.entregado_at?`<div class="sub" style="font-size:11.5px;margin-top:8px">Entregado el ${fechaAR(g.entregado_at)}${g.por?' por '+escStk(g.por):''}${g.fecha_estimada?' · estimada '+insDM(g.fecha_estimada):''}</div>`:'')
+      :`<div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap"><span class="sub" style="font-size:11.5px">Entrega estimada</span>
+          <input type="date" value="${g.fecha_estimada||''}" onchange="insPanol('${p.id}','${k}',{fecha_estimada:this.value})" style="padding:5px 8px;border:1px solid ${dv>0?'var(--rojo)':'var(--linea)'};border-radius:8px;font:inherit;font-size:12.5px;${dv>0?'color:var(--rojo)':''}">
+          ${dv==null?'<span class="sub" style="font-size:11px;color:var(--diesel)">sin fecha</span>':dv>0?`<span style="font-size:11px;color:var(--rojo);font-weight:700">vencida hace ${dv} d</span>`:dv===0?'<span style="font-size:11px;color:var(--diesel);font-weight:700">hoy</span>':`<span class="sub" style="font-size:11px">faltan ${-dv} d</span>`}</div>`;
+    const acc=cerrado?'':`<div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap">
+        ${g.estado==='pendiente'?`<button style="${btn}background:${d.c};color:#fff" onclick="insPanol('${p.id}','${k}',{estado:'en_compra'})">→ En compra</button>`:''}
+        ${g.estado!=='listo'?`<button style="${g.estado==='en_compra'?btn+'background:'+d.c+';color:#fff':gh}" onclick="insPanol('${p.id}','${k}',{estado:'listo'})">→ Listo para retirar</button>`:''}
+        <button style="${g.estado==='listo'?btn+'background:'+d.c+';color:#fff':gh}" onclick="insEntregar('${p.id}','${k}')">✓ Entregar lo de ${d.n}</button>
+        ${g.estado!=='pendiente'?`<button style="${gh};color:var(--tinta-3)" title="Volver un paso atrás" onclick="insPanol('${p.id}','${k}',{estado:'${INS_PASOS[paso-1]}'})">← volver</button>`:''}</div>`;
+    return `<div style="border:1px solid var(--linea);border-radius:12px;padding:12px;margin-top:10px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px"><span>${insBP(k)} <b style="font-size:13px">${items.length} ítem${items.length===1?'':'s'}</b></span>${insBE(g.estado)}</div>
+      ${filas}
+      <div style="margin-top:10px">${railEstado(paso,4,false)}${railLabels(['Pendiente','En compra','Listo p/ retirar','Entregado'],paso)}</div>
+      ${fecha}${acc}</div>`;
+  };
+  const abierto=ks.some(k=>insAbierta(p.pan[k])), algoEntregado=ks.some(k=>p.pan[k].estado==='entregado');
+  const nf=Array.isArray(p.fotos)?p.fotos.length:0;
+  document.getElementById('ins-side').innerHTML=`
+    <div style="display:flex;justify-content:space-between;gap:8px"><div><div class="side-id">PEDIDO DE INSUMOS</div>
+      <div class="side-title">${escStk(insObj(p))}</div>
+      <div class="side-meta">${escStk(insCap(p))||'—'} · ${fechaAR(p.created_at)} · ${p.cargado_por?'cargado en el panel por '+escStk(p.cargado_por):'por WhatsApp'}</div></div>
+      ${p.texto_original?`<button onclick="const o=document.getElementById('ins-orig');o.style.display=o.style.display==='none'?'block':'none'" style="font-size:11px;border:1px solid var(--linea);border-radius:6px;padding:2px 7px;background:#fff;color:var(--tinta-3);height:max-content;cursor:pointer;white-space:nowrap">ver texto original</button>`:''}</div>
+    ${p.texto_original?`<div id="ins-orig" style="display:none;margin-top:8px;background:var(--papel);border-radius:9px;padding:9px 11px;font-size:12px;white-space:pre-wrap">${escStk(p.texto_original)}</div>`:''}
+    ${p.estado==='cancelado'?'<div style="margin-top:10px"><span class="badge b-red">cancelado</span></div>':''}
+    ${p.estado==='entregado'?(p.entrega_completa===false
+        ?'<div style="background:var(--diesel-soft);color:#854F0B;border-radius:9px;padding:8px 12px;font-size:12.5px;font-weight:600;margin:10px 0 0">⚠ Entregado con faltantes</div>'
+        :'<div style="background:var(--brote-soft);color:var(--brote-2);border-radius:9px;padding:8px 12px;font-size:12.5px;font-weight:600;margin:10px 0 0">✓ Entregado completo</div>'):''}
+    ${nf?`<div class="field-l" style="margin:14px 0 6px">Fotos que mandó el capataz · ${nf}</div><div id="ins-fotos"><div class="sub" style="font-size:12px">Cargando fotos…</div></div>`:''}
+    ${ks.map(bloque).join('')}
+    ${abierto&&ks.filter(k=>k!=='sin').length>1?'<div class="sub" style="margin-top:10px;font-size:11.5px">El pedido queda <b>Entregado completo</b> cuando todos los pañoles entregaron lo suyo.</div>':''}
+    ${abierto&&!algoEntregado&&p.estado!=='cancelado'?`<button class="btn ghost" style="width:100%;justify-content:center;margin-top:12px;color:var(--rojo);border-color:var(--rojo-soft)" onclick="insCancelar('${p.id}')">Cancelar pedido</button>`:''}`;
+  if(nf)insCargarFotos(p);
+}
+/* Fotos: grandes en el detalle, y a pantalla completa al tocarlas. */
+let insFotos=[], insFotoIx=0;
+async function insCargarFotos(p){
+  let fs=[];
+  try{fs=await api('/api/insumos/'+p.id+'/fotos');}catch(e){}
+  if(insSelId!==p.id)return;
+  insFotos=fs.map(f=>({...f,titulo:insObj(p),sub:(insCap(p)||'')+' · '+fechaAR(p.created_at)}));insFotoIx=0;
+  insPintarFotos();
+}
+function insPintarFotos(){
+  const c=document.getElementById('ins-fotos');if(!c)return;
+  if(!insFotos.length){c.innerHTML='<div class="sub" style="font-size:12px">No pude cargar las fotos.</div>';return;}
+  const f=insFotos[insFotoIx];
+  c.innerHTML=`<div style="border:1px solid var(--linea);border-radius:12px;overflow:hidden;background:#fff">
+      <div onclick="insVerFoto(${insFotoIx})" title="Tocá para ampliar" style="position:relative;cursor:zoom-in;background:#EEF1EE;display:flex;align-items:center;justify-content:center;min-height:180px;max-height:340px">
+        <img src="${f.url}" alt="Foto del pedido" style="width:100%;max-height:340px;object-fit:contain;display:block">
+        <span style="position:absolute;right:8px;bottom:8px;background:rgba(0,0,0,.6);color:#fff;border-radius:6px;padding:3px 8px;font-size:11px">🔍 ampliar</span></div>
+      ${f.nota?`<div style="padding:6px 10px;font-size:12px;border-top:1px solid var(--linea)">${escStk(f.nota)}</div>`:''}
+      ${insFotos.length>1?`<div style="display:flex;gap:6px;padding:8px;border-top:1px solid var(--linea);align-items:center;flex-wrap:wrap">${insFotos.map((x,i)=>`<img src="${x.url}" onclick="insFotoIx=${i};insPintarFotos()" style="width:64px;height:48px;object-fit:cover;border-radius:7px;cursor:pointer;border:2px solid ${i===insFotoIx?'var(--brote)':'transparent'}">`).join('')}<span class="sub" style="font-size:11px;margin-left:4px">${insFotoIx+1} de ${insFotos.length}</span></div>`:''}</div>`;
+}
+function insVerFoto(ix){
+  insFotoIx=ix;
+  let o=document.getElementById('ins-visor');
+  if(!o){o=document.createElement('div');o.id='ins-visor';document.body.appendChild(o);
+    document.addEventListener('keydown',e=>{const v=document.getElementById('ins-visor');if(!v||v.style.display==='none')return;
+      if(e.key==='Escape')insCerrarFoto();if(e.key==='ArrowRight')insVerFoto((insFotoIx+1)%insFotos.length);if(e.key==='ArrowLeft')insVerFoto((insFotoIx-1+insFotos.length)%insFotos.length);});}
+  const f=insFotos[ix];if(!f)return;
+  const b='padding:8px 13px;border-radius:9px;border:0;background:#fff;color:#1E2A22;font-weight:700;font-size:13px;cursor:pointer;text-decoration:none;font-family:inherit';
+  o.style.cssText='position:fixed;inset:0;z-index:400;background:rgba(15,22,18,.92);display:flex;flex-direction:column';
+  o.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 16px;color:#fff;flex-wrap:wrap">
+      <div><b style="font-size:15px">${escStk(f.titulo)}</b><div style="opacity:.75;font-size:12px">${escStk(f.sub)}${f.nota?' · '+escStk(f.nota):''} · foto ${ix+1} de ${insFotos.length}</div></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">${insFotos.length>1?`<button style="${b}" onclick="insVerFoto(${(ix-1+insFotos.length)%insFotos.length})">‹ anterior</button><button style="${b}" onclick="insVerFoto(${(ix+1)%insFotos.length})">siguiente ›</button>`:''}
+        <button style="${b}" onclick="insZoomFoto()">🔍 tamaño real</button>
+        <a style="${b}" href="${f.url}" target="_blank" rel="noopener" download>⬇ Descargar</a>
+        <button style="${b}" onclick="insCerrarFoto()">✕ Cerrar</button></div></div>
+    <div id="ins-visor-c" onclick="if(event.target===this)insCerrarFoto()" style="flex:1;overflow:auto;display:flex;align-items:center;justify-content:center;padding:0 16px 16px">
+      <img id="ins-visor-img" src="${f.url}" alt="Foto del pedido" style="max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;cursor:zoom-in" onclick="insZoomFoto()"></div>`;
+}
+function insZoomFoto(){
+  const i=document.getElementById('ins-visor-img'), c=document.getElementById('ins-visor-c');if(!i||!c)return;
+  const real=i.style.maxWidth==='none';
+  i.style.maxWidth=real?'100%':'none';i.style.maxHeight=real?'100%':'none';i.style.cursor=real?'zoom-in':'zoom-out';
+  c.style.alignItems=real?'center':'flex-start';c.style.justifyContent=real?'center':'flex-start';
+}
+function insCerrarFoto(){const o=document.getElementById('ins-visor');if(o){o.style.display='none';o.innerHTML='';}}
+
+/* Acciones de un pañol sobre su parte del pedido. */
+async function insPanol(id,k,cambio){
+  try{
+    const r=await api('/api/insumos/'+id+'/panol',{method:'POST',body:JSON.stringify({panol:k,...cambio})});
+    if(cambio.estado==='listo')toast(r.notificado?'Listo para retirar · se le avisó al capataz':'Listo para retirar');
+    else if(cambio.fecha_estimada!==undefined)toast(cambio.fecha_estimada?'Fecha estimada guardada':'Fecha estimada borrada');
+    if(r.avisar&&!r.notificado)toast('Ojo: el aviso por WhatsApp no salió (el capataz no le escribió al bot en las últimas 24 hs o no tiene teléfono).','error');
+    await insRecargar();
+  }catch(e){alert('No pude actualizar: '+(e.message||''));insRecargar();}
+}
+async function insMoverItem(itemId,valor){
+  if(!valor)return;
+  const [panol,rec]=valor.split('|');
+  try{
+    await api('/api/insumos/item-panol',{method:'POST',body:JSON.stringify({item_id:itemId,panol,recordar:rec==='1'})});
+    toast('Pasó a '+INS_PAN[panol].n+(rec==='1'?' · queda guardado para la próxima':''));
+    await insRecargar();
+  }catch(e){alert('No pude mover el ítem: '+(e.message||''));}
+}
+async function insCancelar(id){
+  if(!confirm('¿Cancelar este pedido? No se entrega nada.'))return;
+  try{await api('/api/insumos/'+id,{method:'POST',body:JSON.stringify({estado:'cancelado'})});insSelId=null;await insRecargar();}
+  catch(e){alert('No pude cancelar: '+(e.message||''));}
+}
+// Entrega de UN pañol: se entrega lo tildado, con cantidades editables.
+let insEnt=null;
+function insEntregar(id,k){
+  const p=insRaw.find(x=>x.id===id);if(!p)return;
+  const todos=p.pedidos_insumos_items.filter(i=>i.panol_ef===k), falta=todos.filter(i=>i.entregado==null);
+  const items=falta.length?falta:todos;   // lo ya entregado en una entrega anterior no se repite
+  insEnt={id,k,items};
+  document.getElementById('mm-titulo').textContent='Entregar '+INS_PAN[k].n+' · '+insObj(p);
   document.getElementById('mm-campos').innerHTML=`
     <div class="sub" style="margin-bottom:10px">Destildá lo que no tenés y ajustá cantidades. Al capataz le llega el detalle de lo que se entrega.</div>
-    ${items.length?items.map((i,n)=>`
+    ${items.map((i,n)=>`
       <div style="display:flex;align-items:center;gap:9px;padding:7px 0;border-bottom:1px solid var(--linea)">
         <input type="checkbox" id="ent-ck-${n}" checked style="accent-color:var(--brote)">
-        <span style="flex:1;font-size:13px;font-weight:500">${i.item}</span>
-        <input id="ent-cant-${n}" value="${(i.cantidad||'').replace(/"/g,'&quot;')}" placeholder="cant." style="width:90px;background:var(--papel);border:1px solid var(--linea);border-radius:8px;padding:7px 9px;font-family:inherit;font-size:12px;outline:none">
-      </div>`).join(''):'<div class="sub">El pedido no tiene ítems cargados.</div>'}
+        <span style="flex:1;font-size:13px;font-weight:500">${escStk(i.item)}</span>
+        <input id="ent-cant-${n}" value="${escStk(i.cantidad||'').replace(/"/g,'&quot;')}" placeholder="cant." style="width:90px;background:var(--papel);border:1px solid var(--linea);border-radius:8px;padding:7px 9px;font-family:inherit;font-size:12px;outline:none">
+      </div>`).join('')}
     <div class="modal-acciones">
       <button class="btn-salir" onclick="cerrarMaestro()">Cancelar</button>
-      <button class="btn" id="ent-btn" onclick="confirmarEntrega()">Entregar y avisar</button>
+      <button class="btn" id="ent-btn" onclick="insConfirmarEntrega()">Entregar y avisar</button>
     </div>`;
   document.getElementById('mm-acciones').style.display='none';
   document.getElementById('mm-bg').classList.add('abierto');
 }
-async function confirmarEntrega(){
-  const p=insumoEntrega;if(!p)return;
-  const orig=p.pedidos_insumos_items||[];
-  const items=orig.map((i,n)=>({
-    item:i.item,
-    cantidad:document.getElementById('ent-cant-'+n).value.trim()||null,
-    entregado:document.getElementById('ent-ck-'+n).checked,
-  }));
-  const algunoEntregado=items.some(i=>i.entregado);
-  if(orig.length&&!algunoEntregado){alert('No tildaste ningún material. Si no se entrega nada, cancelá el pedido.');return;}
-  const faltan=items.filter(i=>!i.entregado).length;
+async function insConfirmarEntrega(){
+  const e=insEnt;if(!e)return;
+  const items=e.items.map((i,n)=>({id:i.id,entregado:document.getElementById('ent-ck-'+n).checked,cantidad:document.getElementById('ent-cant-'+n).value.trim()}));
+  if(!items.some(i=>i.entregado)){alert('No tildaste ningún ítem. Si no se entrega nada, dejalo pendiente.');return;}
   const btn=document.getElementById('ent-btn');
   if(btn){btn.disabled=true;btn.textContent='Entregando…';}
   try{
-    await api('/api/insumos/'+p.id,{method:'POST',body:JSON.stringify({estado:'entregado',items})});
-    cerrarMaestro();insumoEntrega=null;
-    go('insumos');refrescarContadores();
-  }catch(e){
+    const r=await api('/api/insumos/'+e.id+'/panol',{method:'POST',body:JSON.stringify({panol:e.k,estado:'entregado',items})});
+    cerrarMaestro();insEnt=null;
+    toast(r.completo?'Entregado · el pedido quedó completo':'Entregado lo de '+INS_PAN[e.k].n);
+    if(!r.notificado)toast('Ojo: el aviso por WhatsApp no salió (el capataz no le escribió al bot en las últimas 24 hs o no tiene teléfono).','error');
+    await insRecargar();
+  }catch(err){
     if(btn){btn.disabled=false;btn.textContent='Entregar y avisar';}
-    alert('No pude entregar: '+(e.message||''));
+    alert('No pude entregar: '+(err.message||''));
   }
 }
-async function cambiarInsumo(id,estado){
-  try{await api('/api/insumos/'+id,{method:'POST',body:JSON.stringify({estado})});go('insumos');refrescarContadores();}
-  catch(e){alert('No pude actualizar: '+e.message);}
+
+/* ── Sin clasificar ────────────────────────────────────────── */
+let insReglas=null;
+async function vInsSin(view){
+  const m={};
+  insPartes().filter(x=>x.k==='sin').forEach(x=>x.p.pedidos_insumos_items.filter(i=>i.panol_ef==='sin').forEach(i=>{
+    const key=insNrm(i.item);if(!key)return;
+    const o=m[key]||(m[key]={item:String(i.item).trim(),id:i.id,n:0,ult:x.p});
+    o.n++;if(new Date(x.p.created_at)>new Date(o.ult.created_at))o.ult=x.p;}));
+  const l=Object.values(m).sort((a,b)=>b.n-a.n||a.item.localeCompare(b.item));
+  const fila=o=>`<tr><td><b>${escStk(o.item)}</b></td><td>${escStk(insObj(o.ult))} · ${insDM(new Date(o.ult.created_at).toLocaleDateString('sv-SE'))}</td><td>${o.n}</td>
+      <td><div style="display:flex;gap:5px;flex-wrap:wrap">${['logistica','rrhh','hys'].map(x=>`<button onclick="insMoverItem('${o.id}','${x}|1')" style="font-size:11.5px;font-weight:700;border-radius:7px;padding:4px 9px;border:1px solid var(--linea);background:#fff;color:${INS_PAN[x].c};cursor:pointer">${INS_PAN[x].ic} ${INS_PAN[x].n}</button>`).join('')}</div></td></tr>`;
+  view.innerHTML=insCabecera()+`
+    <div class="sub" style="margin-bottom:8px">Insumos que el sistema no sabe a qué pañol mandar. Elegí el pañol: pasa a ese bloque en todos los pedidos pendientes y queda guardado para la próxima.</div>
+    <div class="tablewrap" style="margin-bottom:18px"><table><thead><tr><th>Insumo</th><th>Último pedido</th><th style="width:70px">Veces</th><th>¿A qué pañol va?</th></tr></thead>
+      <tbody>${l.length?l.map(fila).join(''):'<tr><td colspan="4"><div class="empty" style="height:90px"><div>No hay nada sin clasificar. ✓</div></div></td></tr>'}</tbody></table></div>
+    <div style="font-weight:600;font-size:14px;margin-bottom:6px">Lo que ya se decidió · se puede cambiar</div>
+    <div id="ins-reglas"><div class="sub">Cargando…</div></div>`;
+  try{insReglas=await api('/api/insumos/reglas');}catch(e){insReglas=null;}
+  const c=document.getElementById('ins-reglas');if(!c)return;
+  if(!insReglas){c.innerHTML='<div class="sub">No pude traer las decisiones guardadas.</div>';return;}
+  c.innerHTML=`<div class="tablewrap"><table><thead><tr><th>Insumo</th><th>Va a</th><th>Lo decidió</th><th>Fecha</th><th style="width:230px">Cambiar</th></tr></thead>
+    <tbody>${insReglas.length?insReglas.map((r,ix)=>`<tr><td>${escStk(r.clave)}</td><td>${insBP(r.panol,true)}</td><td>${escStk(r.creado_por||'—')}</td><td class="mono" style="font-size:12px">${r.created_at?fechaAR(r.created_at):'—'}</td>
+      <td><select onchange="insCambiarRegla(${ix},this.value)" style="font-size:12px;border:1px solid var(--linea);border-radius:7px;padding:4px 6px;background:#fff">
+        <option value="">cambiar…</option>${['logistica','rrhh','hys'].filter(x=>x!==r.panol).map(x=>`<option value="${x}">→ ${INS_PAN[x].n}</option>`).join('')}<option value="-">quitar (vuelve a lo automático)</option></select></td></tr>`).join('')
+      :'<tr><td colspan="5"><div class="empty" style="height:80px"><div>Todavía no se decidió nada a mano.</div></div></td></tr>'}</tbody></table></div>`;
+}
+async function insCambiarRegla(ix,v){
+  const r=(insReglas||[])[ix];if(!r||!v)return;
+  try{await api('/api/insumos/regla',{method:'POST',body:JSON.stringify({clave:r.clave,panol:v==='-'?'':v})});
+    toast(v==='-'?'Regla quitada':'Ahora va a '+INS_PAN[v].n);await insRecargar();}
+  catch(e){alert('No pude cambiar: '+(e.message||''));}
+}
+
+/* ── Exportar lo entregado: PDF o Excel ────────────────────── */
+let insX=null;
+function insExportar(){
+  const hoy=insHoy();
+  insX={pre:'mes',desde:hoy.slice(0,8)+'01',hasta:hoy,pan:{logistica:true,rrhh:true,hys:true},obj:'',cap:'',incluir:'entregado',agrupar:'panol',n:null,cargando:false};
+  insXPintar();insXContar();
+}
+function insXPre(k){
+  const hoy=insHoy(), d=new Date(hoy+'T12:00:00');insX.pre=k;
+  if(k==='semana'){const l=new Date(d);l.setDate(l.getDate()-((l.getDay()+6)%7));insX.desde=l.toLocaleDateString('sv-SE');insX.hasta=hoy;}
+  if(k==='mes'){insX.desde=hoy.slice(0,8)+'01';insX.hasta=hoy;}
+  if(k==='pasado'){const a=new Date(d.getFullYear(),d.getMonth()-1,1,12), b=new Date(d.getFullYear(),d.getMonth(),0,12);insX.desde=a.toLocaleDateString('sv-SE');insX.hasta=b.toLocaleDateString('sv-SE');}
+  insXPintar();insXContar();
+}
+function insXQuery(formato){
+  const ps=Object.keys(insX.pan).filter(k=>insX.pan[k]);
+  return '/api/insumos/exportar?'+new URLSearchParams({desde:insX.desde||'',hasta:insX.hasta||'',panoles:ps.join(','),objetivo:insX.obj,capataz:insX.cap,incluir:insX.incluir,formato}).toString();
+}
+async function insXContar(){
+  if(!Object.values(insX.pan).some(Boolean)){insX.n={filas:0,ent:0};insXPintar();return;}
+  const q=insXQuery('json');insX.q=q;
+  try{const r=await _fetchApi(q);if(!insX||insX.q!==q)return;
+    insX.filas=r.filas;insX.n={filas:r.filas.length,ent:new Set(r.filas.map(f=>f.objetivo+'|'+f.entregado+'|'+f.panol)).size};}
+  catch(e){insX.n=null;insX.filas=null;}
+  insXPintar();
+}
+function insXPintar(){
+  const x=insX;if(!x)return;
+  const inp='width:100%;padding:8px 10px;border:1px solid var(--linea);border-radius:8px;font-family:inherit;font-size:13.5px;box-sizing:border-box';
+  const lbl='font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--tinta-3);font-weight:700;margin:12px 0 5px';
+  const chip=(on,txt,click,col)=>`<span onclick="${click}" style="cursor:pointer;font-size:12px;font-weight:700;border-radius:7px;padding:5px 10px;border:1px solid ${on?(col||'var(--brote)'):'var(--linea)'};background:${on?(col?'#fff':'var(--brote-soft)'):'#fff'};color:${on?(col||'var(--brote-2)'):'var(--tinta-3)'}">${txt}</span>`;
+  const objs=[...new Set(insRaw.map(insObj))].sort((a,b)=>a.localeCompare(b)), caps=[...new Set(insRaw.map(insCap).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+  const alguno=Object.values(x.pan).some(Boolean);
+  document.getElementById('mm-titulo').textContent='Exportar entregas de insumos';
+  document.getElementById('mm-campos').innerHTML=`
+    <div style="${lbl};margin-top:0">Fechas de entrega</div>
+    <div style="display:flex;gap:5px;flex-wrap:wrap">${[['semana','Esta semana'],['mes','Este mes'],['pasado','Mes pasado'],['libre','Personalizado']].map(([k,l])=>chip(x.pre===k,l+(x.pre===k?' ✓':''),k==='libre'?"insX.pre='libre';insXPintar()":"insXPre('"+k+"')")).join('')}</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+      <div class="mm-field"><label>Desde</label><input type="date" value="${x.desde}" style="${inp}" onchange="insX.desde=this.value;insX.pre='libre';insXContar()"></div>
+      <div class="mm-field"><label>Hasta</label><input type="date" value="${x.hasta}" style="${inp}" onchange="insX.hasta=this.value;insX.pre='libre';insXContar()"></div></div>
+    <div style="${lbl}">Pañol · uno o varios</div>
+    <div style="display:flex;gap:5px;flex-wrap:wrap">${['logistica','rrhh','hys'].map(k=>chip(x.pan[k],(x.pan[k]?'☑ ':'☐ ')+INS_PAN[k].ic+' '+INS_PAN[k].n,"insX.pan."+k+"=!insX.pan."+k+";insXContar()",INS_PAN[k].c)).join('')}</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
+      <div class="mm-field"><label>Objetivo</label><select style="${inp}" onchange="insX.obj=this.value;insXContar()"><option value="">Todos</option>${objs.map(o=>`<option ${x.obj===o?'selected':''}>${escStk(o)}</option>`).join('')}</select></div>
+      <div class="mm-field"><label>Capataz</label><select style="${inp}" onchange="insX.cap=this.value;insXContar()"><option value="">Todos</option>${caps.map(o=>`<option ${x.cap===o?'selected':''}>${escStk(o)}</option>`).join('')}</select></div></div>
+    <div style="${lbl}">Qué incluir</div>
+    <div style="display:flex;gap:5px;flex-wrap:wrap">${[['entregado','Solo lo entregado'],['todo','También lo pendiente'],['faltantes','Solo faltantes']].map(([k,l])=>chip(x.incluir===k,l+(x.incluir===k?' ✓':''),"insX.incluir='"+k+"';insXContar()")).join('')}</div>
+    <div style="${lbl}">Agrupar el PDF por</div>
+    <div style="display:flex;gap:5px;flex-wrap:wrap">${[['panol','Pañol'],['objetivo','Objetivo'],['insumo','Insumo (totales)']].map(([k,l])=>chip(x.agrupar===k,l+(x.agrupar===k?' ✓':''),"insX.agrupar='"+k+"';insXPintar()")).join('')}</div>
+    <div class="sub" style="margin-top:12px;font-size:12.5px">${!alguno?'<span style="color:var(--rojo)">Elegí al menos un pañol.</span>':x.n?`Con estos filtros: <b style="color:var(--tinta)">${x.n.ent} entrega${x.n.ent===1?'':'s'} · ${x.n.filas} ítem${x.n.filas===1?'':'s'}</b>`:'Contando…'}</div>
+    <div class="modal-acciones">
+      <button class="btn-salir" onclick="cerrarMaestro();insX=null">Cerrar</button>
+      <button class="btn ghost" ${alguno&&x.n&&x.n.filas?'':'disabled'} onclick="insXExcel()">⬇ Excel</button>
+      <button class="btn" ${alguno&&x.n&&x.n.filas?'':'disabled'} onclick="insXPdf()">⬇ PDF</button>
+    </div>`;
+  document.getElementById('mm-acciones').style.display='none';
+  document.getElementById('mm-bg').classList.add('abierto');
+}
+async function insXExcel(){
+  try{
+    const r=await fetch(insXQuery('xlsx'),{headers:token?{Authorization:'Bearer '+token}:{}});
+    if(!r.ok)throw new Error('el servidor respondió '+r.status);
+    const b=await r.blob(), a=document.createElement('a');
+    a.href=URL.createObjectURL(b);a.download='insumos_'+(insX.desde||'inicio')+'_'+(insX.hasta||insHoy())+'.xlsx';
+    document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+    toast('Excel descargado');
+  }catch(e){alert('No pude armar el Excel: '+(e.message||''));}
+}
+// El PDF sale por la impresión del navegador ("Guardar como PDF"), igual que Reportes.
+function insXPdfHtml(x,filas){
+  const e=escStk, ar=d=>d?d.split('-').reverse().join('/'):'—';
+  const pans=Object.keys(x.pan).filter(k=>x.pan[k]).map(k=>INS_PAN[k].n).join(', ');
+  const tit=x.incluir==='faltantes'?'Insumos faltantes':x.incluir==='todo'?'Insumos pedidos y entregados':'Insumos entregados';
+  const th=c=>`<tr>${c.map(t=>`<th>${t}</th>`).join('')}</tr>`;
+  let cuerpo='';
+  if(x.agrupar==='insumo'){
+    const m={};filas.forEach(f=>{const k=f.panol+'|'+insNrm(f.insumo);const o=m[k]||(m[k]={p:f.panol_nombre,i:f.insumo,n:0,obj:new Set()});o.n++;o.obj.add(f.objetivo);});
+    cuerpo=`<table>${th(['Pañol','Insumo','Veces','Objetivos'])}${Object.values(m).sort((a,b)=>a.p.localeCompare(b.p)||b.n-a.n).map(o=>`<tr><td>${e(o.p)}</td><td>${e(o.i)}</td><td class="n">${o.n}</td><td>${e([...o.obj].join(', '))}</td></tr>`).join('')}</table>`;
+  }else{
+    const clave=x.agrupar==='objetivo'?(f=>f.objetivo):(f=>f.panol_nombre);
+    const g={};filas.forEach(f=>{(g[clave(f)]=g[clave(f)]||[]).push(f);});
+    cuerpo=Object.keys(g).sort((a,b)=>a.localeCompare(b)).map(k=>`<div class="sec"><h2>${e(k)} <span>${g[k].length} ítem${g[k].length===1?'':'s'}</span></h2>
+      <table>${th([x.agrupar==='objetivo'?'Pañol':'Objetivo','Capataz','Insumo','Cant.','Pedido','Entregado','Demora','Estado'])}${g[k].map(f=>`<tr><td>${e(x.agrupar==='objetivo'?f.panol_nombre:f.objetivo)}</td><td>${e(f.capataz)}</td><td>${e(f.insumo)}</td><td>${e(f.cantidad||'')}</td><td>${ar(f.pedido)}</td><td>${f.entregado?ar(f.entregado):'—'}</td><td class="n${f.demora>5?' r':''}">${f.demora!=null?f.demora+' d':'—'}</td><td>${e(f.estado)}</td></tr>`).join('')}</table></div>`).join('');
+  }
+  const objs=new Set(filas.map(f=>f.objetivo)).size, falt=filas.filter(f=>f.estado==='Faltó').length;
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${tit} · ${ar(x.desde)} al ${ar(x.hasta)}</title><style>
+    body{font:12px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1E2A22;margin:26px}
+    h1{font-size:18px;margin:0}.s{color:#6b766e;font-size:11.5px}.cab{display:flex;justify-content:space-between;border-bottom:2px solid #159B51;padding-bottom:8px}
+    .tot{display:flex;gap:18px;margin:10px 0 4px;font-size:12.5px}
+    h2{font-size:13px;margin:16px 0 4px}h2 span{font-weight:400;color:#6b766e;font-size:11px}
+    table{width:100%;border-collapse:collapse}th{text-align:left;font-size:9.5px;letter-spacing:.06em;text-transform:uppercase;color:#6b766e;border-bottom:1px solid #8A958D;padding:4px 5px}
+    td{padding:4px 5px;border-bottom:1px solid #e6eae6;vertical-align:top}.n{white-space:nowrap}.r{color:#D64545;font-weight:700}
+    .sec{page-break-inside:auto}tr{page-break-inside:avoid}@media print{body{margin:10mm}}</style></head><body>
+    <div class="cab"><div><h1>${tit}</h1><div class="s">EcoService S.R.L. · del ${ar(x.desde)} al ${ar(x.hasta)} · Pañol: ${e(pans)}${x.obj?' · Objetivo: '+e(x.obj):''}${x.cap?' · Capataz: '+e(x.cap):''}</div></div>
+      <div class="s" style="text-align:right">Generado ${ar(insHoy())}${localStorage.getItem('eco_user')?'<br>por '+e(localStorage.getItem('eco_user')):''}</div></div>
+    <div class="tot"><span><b>${filas.length}</b> ítems</span><span><b>${objs}</b> objetivo${objs===1?'':'s'}</span>${falt?`<span style="color:#B9770E"><b>${falt}</b> faltante${falt===1?'':'s'}</span>`:''}</div>
+    ${cuerpo}</body></html>`;
+}
+function insXPdf(){
+  if(!insX||!insX.filas||!insX.filas.length)return;
+  const w=window.open('','_blank');
+  if(!w){alert('El navegador bloqueó la ventana del PDF. Permití las ventanas emergentes para el panel.');return;}
+  w.document.write(insXPdfHtml(insX,insX.filas));w.document.close();
+  setTimeout(()=>{try{w.focus();w.print();}catch(e){}},400);
 }
  
 /* ===== Combustible ===== */

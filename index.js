@@ -21,7 +21,8 @@ const {
 const {
   iniciarInsumos,
   tieneSesionActiva: tieneSesionInsumos,
-  continuarInsumos
+  continuarInsumos,
+  adjuntarFotoInsumos
 } = require('./insumos');
 
 const {
@@ -512,6 +513,32 @@ app.post(
 
                 mensaje
 
+              );
+          }
+
+
+          // Foto para un pedido de INSUMOS (12-dic): si el capataz está
+          // armando un pedido, o lo confirmó hace menos de 5 minutos, la foto
+          // es de lo que necesita y se adjunta al pedido. Si no aplica,
+          // devuelve null y sigue lo de siempre (remito de combustible).
+          if (
+            !respuesta
+          ) {
+
+            const medias = [];
+
+            for (let i = 0; i < numMedia; i++) {
+              medias.push({
+                url: req.body['MediaUrl' + i],
+                tipo: req.body['MediaContentType' + i]
+              });
+            }
+
+            respuesta =
+              await adjuntarFotoInsumos(
+                telefono,
+                medias,
+                mensaje
               );
           }
 

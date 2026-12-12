@@ -66,27 +66,38 @@ function listado(items) {
 
 function resumenPedido(sesion) {
   const obj = sesion.objetivo && sesion.objetivo.nombre ? sesion.objetivo.nombre : 'sin especificar';
-  return `📍 Objetivo: ${obj}\n📦 Pedido:\n${listado(sesion.items)}`;
+  const nf = (sesion.fotos || []).length;
+  return `📍 Objetivo: ${obj}\n📦 Pedido:\n${listado(sesion.items)}` +
+         (nf ? `\n📷 ${nf} foto${nf === 1 ? '' : 's'} adjunta${nf === 1 ? '' : 's'} al pedido` : '');
 }
 
 function pedirConfirmacion(sesion) {
+  const nf = (sesion.fotos || []).length;
   return `${resumenPedido(sesion)}\n\n` +
-         `¿Confirmás? Respondé *sí* para guardar, o decime qué *agregar* o *sacar*.`;
+         `¿Confirmás? Respondé *sí* para guardar, o decime qué *agregar* o *sacar*.` +
+         (nf ? '' : `\n\n📷 _Si querés, antes de confirmar mandá una foto de lo que necesitás (el repuesto, la etiqueta, el talle)._`);
 }
 
 // ── Guardado ──────────────────────────────────────────────────
 
 async function guardarPedido(sesion) {
-  const { data: pedido, error } = await supabase
-    .from('pedidos_insumos')
-    .insert({
-      estado:         'pendiente',
-      capataz_id:     sesion.capataz.id,
-      objetivo_id:    sesion.objetivo ? sesion.objetivo.id : null,
-      objetivo_texto: sesion.objetivo ? sesion.objetivo.nombre : null,
-      texto_original: sesion.textoOriginal,
-    })
+  const fila = {
+    estado:         'pendiente',
+    capataz_id:     sesion.capataz.id,
+    objetivo_id:    sesion.objetivo ? sesion.objetivo.id : null,
+    objetivo_texto: sesion.objetivo ? sesion.objetivo.nombre : null,
+    texto_original: sesion.textoOriginal,
+  };
+  const fotos = sesion.fotos || [];
+  let { data: pedido, error } = await supabase
+    .from('pedidos_insumos').insert(fotos.length ? { ...fila, fotos } : fila)
     .select('id').single();
+  // Si todavía no se corrió el SQL de la columna fotos, el pedido NO se pierde:
+  // se guarda sin las fotos y queda el aviso en el log.
+  if (error && fotos.length) {
+    console.error('[insumos] no pude guardar las fotos (¿falta la columna fotos?):', error.message);
+    ({ data: pedido, error } = await supabase.from('pedidos_insumos').insert(fila).select('id').single());
+  }
 
   if (error || !pedido) {
     console.error('Error insertando pedido de insumos:', error);
@@ -190,7 +201,8 @@ async function iniciarInsumos(telefono, resto) {
     sesiones[tel] = { paso: 'esperando_pedido', capataz };
     return `Dale *${nombre}*, escribime qué necesitás. ` +
            `Poné el objetivo y los materiales como quieras, por ejemplo:\n\n` +
-           `_Casonas del Sur: guantes, 10 lts pintura, alambre_`;
+           `_Casonas del Sur: guantes, 10 lts pintura, alambre_\n\n` +
+           `📷 *Podés adjuntar una foto* de lo que necesitás (el repuesto, la etiqueta, el talle): así no hay dudas de qué comprar.`;
   }
 
   return await procesarPedidoTexto(tel, capataz, resto.trim());
@@ -214,10 +226,86 @@ async function procesarPedidoTexto(tel, capataz, texto) {
     objetivo,
     items: interpretado.items,
     textoOriginal: texto,
+    fotos: (sesiones[tel] && sesiones[tel].fotos) || [],   // las que mandó antes de escribir
   };
 
   const nombre = capataz.nombre.split(' ')[0];
   return `Entendí esto, *${nombre}*:\n\n${pedirConfirmacion(sesiones[tel])}`;
+}
+
+// ── Fotos del pedido (12-dic) ─────────────────────────────────
+// El capataz puede mandar fotos de lo que necesita. Se guardan en tamaño
+// original (bucket repuestos, carpeta insumos/) y se ven en el panel.
+// Devuelve el texto de respuesta, o null si la foto NO es de insumos (ahí
+// index.js sigue con lo de siempre: remito de combustible u orden de compra).
+const VENTANA_FOTO_MS = 5 * 60 * 1000;   // después de confirmar, 5 min para sumar fotos
+const RX_NO_INSUMOS = /remito|combustible|nafta|gasoil|gas oil|diesel|factura|ticket|\boc\b|orden/i;
+
+async function descargarMedia(mediaUrl) {
+  const auth = Buffer.from(`${process.env.TWILIO_ACCOUNT_SID}:${process.env.TWILIO_AUTH_TOKEN}`).toString('base64');
+  const resp = await fetch(mediaUrl, { headers: { Authorization: `Basic ${auth}` } });
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  return Buffer.from(await resp.arrayBuffer());
+}
+async function subirFoto(tel, mediaUrl, tipo, nota) {
+  const ext = /png/i.test(tipo) ? '.png' : /webp/i.test(tipo) ? '.webp' : '.jpg';
+  const ruta = `insumos/${tel}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}${ext}`;
+  const buf = await descargarMedia(mediaUrl);
+  const { error } = await supabase.storage.from('repuestos').upload(ruta, buf, { contentType: tipo || 'image/jpeg' });
+  if (error) throw new Error(error.message);
+  return { ruta, nota: String(nota || '').trim().slice(0, 200) || null, at: new Date().toISOString() };
+}
+
+/** @param {Array<{url:string,tipo:string}>} medias */
+async function adjuntarFoto(telefono, medias, mensaje) {
+  const tel = telefono.replace('whatsapp:', '').replace('+', '');
+  const fotos = (medias || []).filter(m => m && m.url && /^image\//i.test(m.tipo || ''));
+  if (!fotos.length) return null;
+  const texto = String(mensaje || '').trim();
+  await tieneSesionActiva(telefono);   // recupera la sesión si hubo un redeploy en el medio
+  const sesion = sesiones[tel];
+
+  // 1) Está armando un pedido: la foto se suma a ese pedido (salvo que el
+  //    texto diga que es un remito, una factura o una orden de compra).
+  if (sesion && !RX_NO_INSUMOS.test(texto)) {
+    const nuevas = [];
+    for (const m of fotos) {
+      try { nuevas.push(await subirFoto(tel, m.url, m.tipo, sesion.paso === 'confirmando' ? texto : '')); }
+      catch (e) { console.error('[insumos] no pude guardar la foto:', e.message); }
+    }
+    if (!nuevas.length) return '⚠️ No pude guardar la foto. Probá mandarla de nuevo.';
+    sesion.fotos = [...(sesion.fotos || []), ...nuevas];
+    console.log(`[insumos] ${sesion.capataz.nombre} adjuntó ${nuevas.length} foto(s) (${sesion.fotos.length} en total)`);
+    if (sesion.paso === 'esperando_pedido') {
+      // Foto con el pedido escrito en el mismo mensaje: se interpreta de una.
+      if (texto.length > 3) return await procesarPedidoTexto(tel, sesion.capataz, texto);
+      return `📷 Foto recibida. Ahora escribime qué necesitás (objetivo y materiales).`;
+    }
+    return `📷 Foto agregada.\n\n${pedirConfirmacion(sesion)}`;
+  }
+
+  // 2) Acaba de confirmar un pedido: la foto se suma a ese.
+  if (sesion || RX_NO_INSUMOS.test(texto)) return null;
+  try {
+    const capataz = await resolverCapataz(tel);
+    if (!capataz) return null;
+    const desde = new Date(Date.now() - VENTANA_FOTO_MS).toISOString();
+    const { data: ped } = await supabase.from('pedidos_insumos')
+      .select('id, fotos, objetivo_texto').eq('capataz_id', capataz.id).gte('created_at', desde)
+      .order('created_at', { ascending: false }).limit(1).maybeSingle();
+    if (!ped) return null;
+    const nuevas = [];
+    for (const m of fotos) nuevas.push(await subirFoto(tel, m.url, m.tipo, texto));
+    const todas = [...(Array.isArray(ped.fotos) ? ped.fotos : []), ...nuevas];
+    const { error } = await supabase.from('pedidos_insumos').update({ fotos: todas }).eq('id', ped.id);
+    if (error) throw new Error(error.message);
+    console.log(`[insumos] ${capataz.nombre} sumó ${nuevas.length} foto(s) al pedido ${ped.id} ya confirmado`);
+    return `📷 Foto agregada a tu pedido de insumos${ped.objetivo_texto ? ' de *' + ped.objetivo_texto + '*' : ''}.\n\n` +
+           `_Si en realidad era un remito de combustible, mandala de nuevo escribiendo *remito* en la foto._`;
+  } catch (e) {
+    console.error('[insumos] foto después de confirmar:', e.message);
+    return null;   // ante la duda, que siga el flujo de siempre
+  }
 }
 
 // ── Continuación de la conversación ───────────────────────────
@@ -266,7 +354,9 @@ async function continuarInsumos(telefono, mensaje) {
       const aviso = faltan <= 24
         ? `\n\n⏰ _Ojo: los pedidos cierran ${faltan <= 1 ? 'en menos de una hora' : 'hoy a las 23:00'}. Después reabren el viernes._`
         : '';
-      return `✅ Pedido registrado, *${nombre}*. Compras lo va a gestionar.\n\n${resumenPedido(sesion)}${aviso}`;
+      const nf = (sesion.fotos || []).length;
+      return `✅ Pedido registrado, *${nombre}*. Compras lo va a gestionar.\n\n${resumenPedido(sesion)}` +
+             (nf ? '' : `\n\n📷 _Si te faltó la foto, mandala ahora y la sumo al pedido._`) + aviso;
     }
 
     // Cualquier otra cosa -> es un ajuste: reinterpretar con la IA
@@ -297,5 +387,6 @@ module.exports = {
   ventanaPedidos, horasParaCierre, mensajeCerrado,
   iniciarInsumos: ses.conPersistencia('insumos', sesiones, iniciarInsumos),
   continuarInsumos: ses.conPersistencia('insumos', sesiones, continuarInsumos),
+  adjuntarFotoInsumos: ses.conPersistencia('insumos', sesiones, adjuntarFoto),
   tieneSesionActiva,
 };
