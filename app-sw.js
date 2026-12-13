@@ -2,7 +2,7 @@
 // Estrategia: el shell (la app) se cachea para que abra sin señal; las llamadas
 // a la API SIEMPRE van a la red (nunca servimos datos viejos de reparaciones ni
 // pedidos, que cambian todo el tiempo).
-const CACHE = 'eco-ecoservice-v14';  // v14: cierre sin reparar
+const CACHE = 'eco-ecoservice-v15';  // v15: llegó mercadería (foto del remito)
 const SHELL = ['/app', '/app/manifest.json'];
 
 self.addEventListener('install', e => {

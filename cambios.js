@@ -40,7 +40,7 @@ function moduloDeRuta(p) {
   if (p.startsWith('/api/combustible')) return 'combustible';
   if (p.startsWith('/api/viajes')) return 'bateas';
   if (p.startsWith('/api/compras')) return 'compras';
-  if (p.startsWith('/api/abastecimiento')) return 'abastecimiento';
+  if (p.startsWith('/api/abastecimiento') || p.startsWith('/api/app/abastecimiento')) return 'abastecimiento';
   if (p.startsWith('/api/stock') || p.startsWith('/api/censos')) return 'stock';
   if (p.startsWith('/api/movimientos')) return 'movimientos';
   if (p.startsWith('/api/maestros') || p.startsWith('/api/mecanicos') ||

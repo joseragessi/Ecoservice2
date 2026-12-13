@@ -9,6 +9,7 @@ const { validarSalidaPanol } = require('./panol_reglas');
 const crypto  = require('crypto');
 const path    = require('path');
 const supabase = require('./supabase');
+const REC = require('./recepcion');
 const { notificarCapataz, mensajeEstadoIncidencia, mensajeCierreSinReparar } = require('./notificar');
 const seg = require('./seguridad');
 
@@ -183,7 +184,10 @@ router.post('/api/app/login', async (req, res) => {
     const panol = usuariosPanol();
     if (panol[usuario] && panol[usuario] === clave) {
       seg.loginOk(req, usuario);
-      return res.json({ token: firmar({ rol: 'panol', usuario, exp }), rol: 'panol', nombre: 'Pañol' });
+      // 13-dic: el nombre sale del usuario (antes todos figuraban como "Pañol" y
+      // no se sabía quién había cargado un ingreso).
+      const nomPanol = usuario.toLowerCase() === 'panol' ? 'Pañol' : usuario.charAt(0).toUpperCase() + usuario.slice(1);
+      return res.json({ token: firmar({ rol: 'panol', usuario, nombre: nomPanol, exp }), rol: 'panol', nombre: nomPanol });
     }
 
     seg.loginFallido(req, usuario);
@@ -1239,6 +1243,32 @@ router.post('/api/app/panol/ingreso', authApp(['panol', 'supervisor']), async (r
   } catch (err) {
     console.error('[app] panol ingreso:', err);
     res.status(500).json({ error: 'No pude registrar el ingreso' });
+  }
+});
+
+// ── Abastecimiento · "Llegó mercadería" (13-dic-2026) ─────────
+// Foto del remito o ticket → el sistema propone a dónde va cada línea → la
+// persona revisa y confirma. La lógica está en recepcion.js (la comparte el
+// panel). Lo usan el pañolero y los supervisores.
+router.post('/api/app/abastecimiento/leer', authApp(['panol', 'supervisor']), async (req, res) => {
+  try {
+    const b = req.body || {};
+    const r = await REC.leerYProponer(b.fileData, b.fileType, req.app_user ? req.app_user.nombre : null);
+    if (r.error) return res.status(400).json({ error: r.error });
+    res.json(r);
+  } catch (err) {
+    console.error('[app] llegó leer:', err.message || err);
+    res.status(500).json({ error: 'No pude procesar la foto. Probá de nuevo.' });
+  }
+});
+router.post('/api/app/abastecimiento/confirmar', authApp(['panol', 'supervisor']), async (req, res) => {
+  try {
+    const r = await REC.confirmar(req.body || {}, req.app_user ? req.app_user.nombre : null, 'app');
+    if (r.error) return res.status(r.status || 400).json({ error: r.error });
+    res.json(r.resultado);
+  } catch (err) {
+    console.error('[app] llegó confirmar:', err.message || err);
+    res.status(500).json({ error: err.message || 'No pude guardar el ingreso' });
   }
 });
 

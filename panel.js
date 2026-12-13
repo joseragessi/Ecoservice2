@@ -1,4 +1,4 @@
-const PANEL_BUILD = '2026-12-13 · abastecimiento: compras de taller e insumos';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
+const PANEL_BUILD = '2026-12-13b · abastecimiento: llegó (foto del remito)';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
  
 // ── AUTO-ACTUALIZACIÓN (10-ago) ──────────────────────────────────────────────
 // Antes de esto, cada subida al repo obligaba a hacer Ctrl+Shift+R en cada
@@ -2012,6 +2012,7 @@ function abaEstilos(){
 async function vAbastecimiento(view){
   abaEstilos();
   if(!abaData)view.innerHTML='<div class="cargando-v">Cargando…</div>';
+  abaIngresos=null;
   try{abaData=await api('/api/abastecimiento');}
   catch(e){view.innerHTML=`<div class="cargando-v">${abaEsc(e.message||'No pude cargar Abastecimiento.')}</div>`;return;}
   abaPintar();
@@ -2037,6 +2038,7 @@ function abaPintar(){
     <div class="view-desc">Todo lo que hay que comprar: repuestos del taller e insumos que piden los capataces</div></div></div>
   <div class="toggle-imp" style="margin-bottom:12px">
     <button class="${abaTab==='comprar'?'on':''}" onclick="abaIr('comprar')">Para comprar · ${nComprar}</button>
+    <button class="${abaTab==='llego'?'on':''}" onclick="abaIr('llego')">Llegó</button>
     <button class="${abaTab==='historial'?'on':''}" onclick="abaIr('historial')">Historial y gasto</button>
   </div>
   <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
@@ -2051,7 +2053,7 @@ function abaPintar(){
 }
 function abaPintarCuerpo(){
   const cont=document.getElementById('aba-cuerpo');if(!cont||!abaData)return;
-  cont.innerHTML=abaTab==='historial'?abaHistorialHtml():abaComprarHtml();
+  cont.innerHTML=abaTab==='historial'?abaHistorialHtml():abaTab==='llego'?abaLlegoHtml():abaComprarHtml();
 }
 function abaTarjeta(p){
   const u=abaUnidad(p), i=p.incidencias||{}, its=p.items||[];
@@ -2288,6 +2290,192 @@ function abaPdf(){
     </body></html>`);
   w.document.close();
   setTimeout(()=>{try{w.focus();w.print();}catch(e){}},400);
+}
+
+/* ── Abastecimiento · "Llegó" (13-dic-2026) ───────────────────
+   Foto o PDF del remito/ticket → el servidor lo lee y propone a dónde va
+   cada línea → acá se revisa y se confirma. Nada se carga solo: una foto
+   mal leída no puede inventar stock. La misma pantalla existe en la app
+   del pañolero (app.html).                                              */
+let abaIngresos=null, abaRec=null;
+async function abaCargarIngresos(){
+  try{abaIngresos=await api('/api/abastecimiento/ingresos');}
+  catch(e){abaIngresos={__error:e.message||'No pude cargar los ingresos'};}
+  if(abaTab==='llego')abaPintarCuerpo();
+}
+function abaLlegoHtml(){
+  const cab=`<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+    <div><div class="panel-title" style="margin-bottom:4px">Ingresos de mercadería</div>
+      <div class="sub" style="font-size:12px">Subí la foto o el PDF del remito o ticket: se lee solo y vos confirmás a dónde va cada cosa. El pañolero hace lo mismo desde la app.</div></div>
+    <div><button class="btn" onclick="document.getElementById('aba-file').click()">📷 Subir remito o ticket</button>
+      <input type="file" id="aba-file" accept="image/*,application/pdf" style="display:none" onchange="abaRecArchivo(this)"></div></div>
+    <div id="aba-rec-msg"></div>`;
+  if(!abaIngresos){abaCargarIngresos();return `<div class="panel">${cab}<div class="cargando-v">Cargando…</div></div>`;}
+  if(abaIngresos.__error)return `<div class="panel">${cab}<div class="sub" style="color:var(--rojo)">${abaEsc(abaIngresos.__error)}</div></div>`;
+  const b=abaBusca.trim().toLowerCase();
+  const lista=abaIngresos.filter(g=>!b||[g.proveedor,g.numero,g.cargado_por,...(g.lineas||[]).map(l=>l.descripcion+' '+(l.item||'')+' '+(l.repuesto||''))].join(' ').toLowerCase().includes(b));
+  const que=g=>(g.lineas||[]).map(l=>l.error?`<span style="color:var(--rojo)" title="${abaEsc(l.error)}">⚠ ${abaEsc(l.descripcion)}</span>`
+    :l.destino==='taller'?`🔧 ${abaEsc(l.repuesto||l.descripcion)}`
+    :l.destino==='ninguno'?`<span class="sub">${abaEsc(l.descripcion)}</span>`
+    :`${abaEsc(l.item||l.descripcion)} <b>+${abaEsc(String(l.cantidad).replace('.',','))}</b>${l.nuevo?' <span class="sub">(nuevo)</span>':''}`).join(' · ');
+  return `<div class="panel">${cab}
+    ${lista.length?`<div style="overflow-x:auto"><table class="aba-t"><thead><tr><th>Fecha</th><th>Proveedor</th><th>Qué entró</th><th>Cargó</th><th class="num">Total</th><th></th></tr></thead><tbody>
+      ${lista.map(g=>`<tr>
+        <td class="mono" style="white-space:nowrap">${fechaAR(g.created_at)}</td>
+        <td><b>${abaEsc(g.proveedor||'—')}</b>${g.numero?`<div class="sub" style="font-size:11.5px">${abaEsc(g.numero)}</div>`:''}</td>
+        <td>${que(g)||'<span class="sub">—</span>'}</td>
+        <td>${abaEsc(g.cargado_por||'—')} <span class="sub" style="font-size:11px">· ${g.origen==='app'?'app':'panel'}</span></td>
+        <td class="num">${g.total?'<b>'+money(g.total)+'</b>':'<span class="sub">—</span>'}</td>
+        <td style="white-space:nowrap">${g.foto_ruta?`<a href="#" onclick="event.preventDefault();abaIngresoFoto('${g.id}')" style="color:var(--azul)">📷 ver</a>`:''}</td></tr>`).join('')}
+      </tbody></table></div>`
+      :`<div class="empty" style="height:110px"><div>${b?'Ningún ingreso coincide.':'Todavía no se cargó ningún ingreso.<br><span class="sub">Subí el primer remito con el botón de arriba.</span>'}</div></div>`}
+  </div>`;
+}
+function abaIngresoFoto(id){
+  api('/api/abastecimiento/ingresos/'+id+'/foto').then(d=>{if(d&&d.url)window.open(d.url,'_blank');})
+    .catch(e=>toast(e.message||'No pude abrir la foto','error'));
+}
+function abaRecArchivo(input){
+  const f=input.files&&input.files[0];input.value='';if(!f)return;
+  const msg=t=>{const el=document.getElementById('aba-rec-msg');if(el)el.innerHTML=t?`<div style="background:var(--brote-soft);color:var(--brote-2);border-radius:10px;padding:10px 14px;font-weight:600;margin-bottom:12px">${t}</div>`:'';};
+  const mandar=async(fileData,fileType)=>{
+    try{
+      const d=await api('/api/abastecimiento/ingresos/leer',{method:'POST',body:JSON.stringify({fileData,fileType})});
+      msg('');abaRecAbrir(d);
+    }catch(e){msg('');toast(e.message||'No pude procesar el archivo','error');}
+  };
+  msg('📄 Leyendo el comprobante… puede tardar unos segundos');
+  if(f.type==='application/pdf'){
+    const r=new FileReader();r.onload=()=>mandar(String(r.result).split(',')[1],'application/pdf');
+    r.onerror=()=>{msg('');toast('No pude leer el archivo','error');};r.readAsDataURL(f);return;
+  }
+  const img=new Image();
+  img.onload=()=>{
+    const esc=Math.min(1,1800/Math.max(img.width,img.height));
+    const cv=document.createElement('canvas');cv.width=Math.round(img.width*esc);cv.height=Math.round(img.height*esc);
+    cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
+    mandar(cv.toDataURL('image/jpeg',0.86).split(',')[1],'image/jpeg');
+  };
+  img.onerror=()=>{msg('');toast('Ese archivo no es una imagen ni un PDF','error');};
+  img.src=URL.createObjectURL(f);
+}
+/* Destino de cada línea, como texto corto para el <select>:
+   'p:<id>' pañol · 't:<pedido>:<índice>' taller · 'n' ítem nuevo · 'x' no va a stock · '' falta elegir */
+function abaRecAbrir(d){
+  abaRec={foto_ruta:d.foto_ruta,proveedor:d.proveedor||'',numero:d.numero||'',fecha:d.fecha||'',total:d.total!=null?String(d.total).replace('.',','):'',
+    aviso:d.aviso||null,panol:d.panol||[],taller:d.taller||[],
+    lineas:(d.lineas||[]).map(l=>{const t=l.destino||{};return {descripcion:l.descripcion||'',cantidad:l.cantidad_sugerida!=null?l.cantidad_sugerida:(l.cantidad||''),
+      importe:l.importe!=null?String(l.importe).replace('.',','):'',
+      dest:t.tipo==='panol'?'p:'+t.item_id:t.tipo==='taller'?'t:'+t.pedido_id+':'+t.index:'',via:t.via||null,
+      nombre:l.descripcion||'',unidad:'u',sug:(l.sugerencias&&l.sugerencias.panol)||[]};})};
+  if(!abaRec.lineas.length)abaRec.lineas.push({descripcion:'',cantidad:'',importe:'',dest:'',nombre:'',unidad:'u',sug:[]});
+  abaRecPintar();
+}
+function abaRecCerrar(){const el=document.getElementById('aba-rec');if(el)el.remove();abaRec=null;}
+function abaRecSet(ix,campo,valor,repintar){
+  if(!abaRec)return;
+  if(ix<0)abaRec[campo]=valor;else{abaRec.lineas[ix][campo]=valor;if(campo==='descripcion'&&abaRec.lineas[ix].dest!=='n')abaRec.lineas[ix].nombre=valor;}
+  if(repintar)abaRecPintar();else abaRecPie();
+}
+function abaRecFaltan(){return abaRec?abaRec.lineas.filter(l=>l.descripcion.trim()&&!l.dest).length:0;}
+function abaRecPie(){
+  const b=document.getElementById('aba-rec-ok');if(!b||!abaRec)return;
+  const f=abaRecFaltan();
+  b.disabled=!!f;b.style.opacity=f?.5:1;b.textContent=f?`Falta elegir ${f} línea${f===1?'':'s'}`:'✓ Confirmar ingreso';
+  abaRec.lineas.forEach((l,ix)=>{const el=document.getElementById('aba-rec-q'+ix);if(el)el.innerHTML=abaRecQueda(l);});
+}
+function abaRecQueda(l){
+  if(l.dest.startsWith('p:')){
+    const it=abaRec.panol.find(x=>String(x.id)===l.dest.slice(2));if(!it)return '';
+    const q=Math.round((Number(it.disponible)+(Number(String(l.cantidad).replace(',','.'))||0))*100)/100;
+    const pn=INS_PAN[it.area]||INS_PAN.logistica;
+    return `<span class="aba-chip" style="background:${pn.bg};color:${pn.c}">${pn.n}</span> <span style="color:var(--brote-2);font-weight:600">quedan ${String(q).replace('.',',')} ${abaEsc(it.unidad)}</span>${l.via==='aprendido'?' <span class="sub">· aprendido</span>':''}`;
+  }
+  if(l.dest.startsWith('t:'))return '<span style="color:var(--brote-2);font-weight:600">queda comprado para el taller</span>';
+  if(l.dest==='x')return '<span class="sub">queda en el registro, no suma a nada</span>';
+  if(l.dest==='n')return '';
+  return '<span style="color:var(--rojo);font-weight:600">¿a dónde va?</span>';
+}
+function abaRecPintar(){
+  if(!abaRec)return;
+  let bg=document.getElementById('aba-rec');
+  if(!bg){bg=document.createElement('div');bg.id='aba-rec';
+    bg.style.cssText='position:fixed;inset:0;z-index:205;background:rgba(20,30,25,.45);display:flex;align-items:flex-start;justify-content:center;padding:26px 16px;overflow-y:auto';
+    document.body.appendChild(bg);}
+  const r=abaRec, inp='width:100%;padding:8px 10px;border:1px solid var(--linea);border-radius:8px;font-family:inherit;font-size:13px;box-sizing:border-box;background:#fff';
+  const opciones=l=>{
+    const sug=r.panol.filter(it=>l.sug.includes(it.id)), resto=r.panol.filter(it=>!l.sug.includes(it.id));
+    const op=it=>`<option value="p:${abaEsc(it.id)}" ${l.dest==='p:'+it.id?'selected':''}>${abaEsc(it.nombre)} (hay ${String(it.disponible).replace('.',',')} ${abaEsc(it.unidad)})</option>`;
+    return `<option value="" ${l.dest?'':'selected'}>— elegir a dónde va —</option>
+      ${sug.length?`<optgroup label="Parecidos en el pañol">${sug.map(op).join('')}</optgroup>`:''}
+      ${r.taller.length?`<optgroup label="Repuestos que espera el taller">${r.taller.map(c=>`<option value="t:${abaEsc(c.pedido_id)}:${c.index}" ${l.dest==='t:'+c.pedido_id+':'+c.index?'selected':''}>${abaEsc(c.unidad)} · ${abaEsc(c.descripcion)}</option>`).join('')}</optgroup>`:''}
+      <option value="n" ${l.dest==='n'?'selected':''}>＋ Ítem nuevo del pañol</option>
+      <option value="x" ${l.dest==='x'?'selected':''}>No va a stock (flete, servicio…)</option>
+      <optgroup label="Todo el pañol">${resto.map(op).join('')}</optgroup>`;
+  };
+  bg.innerHTML=`<div class="modal" style="max-width:980px;width:100%;margin:0">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
+      <div><div class="modal-tit">Revisá antes de guardar</div>
+        <div class="sub" style="font-size:12px;margin-top:3px">Nada se carga hasta que confirmes. Corregí lo que se haya leído mal.</div></div>
+    </div>
+    ${r.aviso?`<div style="background:var(--diesel-soft);color:var(--diesel);border-radius:9px;padding:9px 12px;font-size:12.5px;margin-top:10px">${abaEsc(r.aviso)}</div>`:''}
+    <div style="display:grid;grid-template-columns:2fr 1.2fr 1fr 1fr;gap:10px;margin:14px 0">
+      <div class="mm-field" style="margin:0"><label>Proveedor *</label><input style="${inp}" value="${abaEsc(r.proveedor)}" oninput="abaRecSet(-1,'proveedor',this.value)" list="aba-rec-prov" autocomplete="off">
+        <datalist id="aba-rec-prov">${((abaData&&abaData.proveedores)||[]).map(x=>`<option value="${abaEsc(x)}">`).join('')}</datalist></div>
+      <div class="mm-field" style="margin:0"><label>N° de comprobante</label><input style="${inp}" value="${abaEsc(r.numero)}" oninput="abaRecSet(-1,'numero',this.value)"></div>
+      <div class="mm-field" style="margin:0"><label>Fecha</label><input type="date" style="${inp}" value="${abaEsc(r.fecha)}" oninput="abaRecSet(-1,'fecha',this.value)"></div>
+      <div class="mm-field" style="margin:0"><label>Total</label><input style="${inp};font-family:'JetBrains Mono',monospace" inputmode="decimal" value="${abaEsc(r.total)}" oninput="abaRecSet(-1,'total',this.value)" placeholder="si figura"></div>
+    </div>
+    <div style="overflow-x:auto"><table class="aba-t" style="min-width:760px"><thead><tr><th style="width:27%">En el comprobante</th><th style="width:9%">Cantidad</th><th style="width:13%">Importe</th><th>Va a</th><th style="width:28px"></th></tr></thead><tbody>
+    ${r.lineas.map((l,ix)=>`<tr style="${l.descripcion.trim()&&!l.dest?'background:var(--rojo-soft)':''}">
+      <td><input style="${inp}" value="${abaEsc(l.descripcion)}" placeholder="qué es" oninput="abaRecSet(${ix},'descripcion',this.value)"></td>
+      <td><input style="${inp};text-align:right" inputmode="decimal" value="${abaEsc(l.cantidad)}" oninput="abaRecSet(${ix},'cantidad',this.value)"></td>
+      <td><input style="${inp};text-align:right" inputmode="decimal" value="${abaEsc(l.importe)}" placeholder="—" oninput="abaRecSet(${ix},'importe',this.value)"></td>
+      <td><select style="${inp}" onchange="abaRecSet(${ix},'dest',this.value,true)">${opciones(l)}</select>
+        ${l.dest==='n'?`<div style="display:grid;grid-template-columns:1fr 80px;gap:6px;margin-top:5px">
+          <input style="${inp}" value="${abaEsc(l.nombre)}" placeholder="nombre en el pañol" oninput="abaRec.lineas[${ix}].nombre=this.value">
+          <input style="${inp}" value="${abaEsc(l.unidad)}" placeholder="unidad" oninput="abaRec.lineas[${ix}].unidad=this.value"></div>`:''}
+        <div id="aba-rec-q${ix}" style="font-size:11.5px;margin-top:4px">${abaRecQueda(l)}</div></td>
+      <td><a href="#" onclick="event.preventDefault();abaRec.lineas.splice(${ix},1);abaRecPintar()" class="sub" title="Sacar esta línea">✕</a></td></tr>`).join('')}
+    </tbody></table></div>
+    <div style="margin-top:8px"><a href="#" onclick="event.preventDefault();abaRec.lineas.push({descripcion:'',cantidad:'',importe:'',dest:'',nombre:'',unidad:'u',sug:[]});abaRecPintar()" style="color:var(--azul);font-size:12.5px">＋ Agregar una línea</a></div>
+    <div id="aba-rec-err" style="color:var(--rojo);font-size:12.5px;min-height:18px;margin-top:6px"></div>
+    <div class="modal-acciones">
+      <button class="btn-salir" onclick="abaRecCerrar()">Cancelar</button>
+      <button class="btn" id="aba-rec-ok" onclick="abaRecConfirmar()">✓ Confirmar ingreso</button>
+    </div></div>`;
+  abaRecPie();
+}
+function abaRecCuerpo(){
+  const r=abaRec;
+  return {foto_ruta:r.foto_ruta,proveedor:r.proveedor,numero:r.numero,fecha:r.fecha,total:r.total,
+    lineas:r.lineas.filter(l=>l.descripcion.trim()).map(l=>{
+      const p=l.dest.split(':');
+      const destino=p[0]==='p'?{tipo:'panol',item_id:l.dest.slice(2)}
+        :p[0]==='t'?{tipo:'taller',pedido_id:p.slice(1,-1).join(':'),index:Number(p[p.length-1])}
+        :l.dest==='n'?{tipo:'nuevo',nombre:(l.nombre||l.descripcion).trim(),unidad:(l.unidad||'u').trim()}
+        :l.dest==='x'?{tipo:'ninguno'}:{tipo:null};
+      return {descripcion:l.descripcion.trim(),cantidad:Number(String(l.cantidad).replace(',','.'))||null,importe:l.importe,destino};})};
+}
+async function abaRecConfirmar(){
+  if(!abaRec)return;
+  const err=m=>{const e=document.getElementById('aba-rec-err');if(e)e.textContent=m;};
+  if(!abaRec.proveedor.trim()){err('Falta el proveedor.');return;}
+  if(abaRecFaltan()){err('Falta decir a dónde va alguna línea.');return;}
+  const btn=document.getElementById('aba-rec-ok');btn.disabled=true;btn.textContent='Guardando…';
+  try{
+    const r=await api('/api/abastecimiento/ingresos',{method:'POST',body:JSON.stringify(abaRecCuerpo())});
+    abaRecCerrar();
+    const partes=[];
+    if(r.al_panol.length)partes.push(r.al_panol.length+' al pañol');
+    if(r.taller.length)partes.push(r.taller.reduce((a,t)=>a+t.repuestos.length,0)+' repuesto'+(r.taller.reduce((a,t)=>a+t.repuestos.length,0)===1?'':'s')+' del taller');
+    if(r.sin_stock)partes.push(r.sin_stock+' sin stock');
+    toast('Ingreso guardado ✓'+(partes.length?' — '+partes.join(' · '):''));
+    if(r.errores&&r.errores.length)toast('No se pudo cargar:\n'+r.errores.join('\n'),'error');
+    abaIngresos=null;
+    try{abaData=await api('/api/abastecimiento');}catch(e){}
+    abaPintar();
+  }catch(e){err(e.message||'No pude guardar.');abaRecPie();}
 }
 
 /* ===== Combustible ===== */

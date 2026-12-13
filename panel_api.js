@@ -6,6 +6,7 @@ const { validarItemPanol } = require('./panol_reglas');
 const ORD = require('./ordenes');
 const PAN = require('./panoles');
 const ABA = require('./abastecimiento');
+const REC = require('./recepcion');
 const { xlsx } = require('./xlsx_mini');
 const { crearOrden, centrosDeCosto, unidadesTextoCompras } = require('./ordenes_db');
 const crypto  = require('crypto');
@@ -4108,6 +4109,43 @@ router.post('/api/abastecimiento/repuestos/:id/entregado', auth, async (req, res
     console.error('abastecimiento entregado:', err.message || err);
     res.status(500).json({ error: 'No pude marcarlo entregado' });
   }
+});
+
+// ── "Llegó": ingresos de mercadería con foto del remito (recepcion.js) ──
+router.get('/api/abastecimiento/ingresos', auth, async (req, res) => {
+  try { res.json(await REC.listar()); }
+  catch (err) {
+    console.error('abastecimiento ingresos:', err.message || err);
+    res.status(500).json({ error: 'No pude cargar los ingresos (¿corriste el SQL de abastecimiento_ingresos?)' });
+  }
+});
+router.post('/api/abastecimiento/ingresos/leer', auth, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const r = await REC.leerYProponer(b.fileData, b.fileType, req.usuario);
+    if (r.error) return res.status(400).json({ error: r.error });
+    res.json(r);
+  } catch (err) {
+    console.error('abastecimiento leer:', err.message || err);
+    res.status(500).json({ error: 'No pude procesar el archivo. Probá de nuevo.' });
+  }
+});
+router.post('/api/abastecimiento/ingresos', auth, async (req, res) => {
+  try {
+    const r = await REC.confirmar(req.body || {}, req.usuario, 'panel');
+    if (r.error) return res.status(r.status || 400).json({ error: r.error });
+    res.json(r.resultado);
+  } catch (err) {
+    console.error('abastecimiento confirmar ingreso:', err.message || err);
+    res.status(500).json({ error: err.message || 'No pude guardar el ingreso' });
+  }
+});
+router.get('/api/abastecimiento/ingresos/:id/foto', auth, async (req, res) => {
+  try {
+    const url = await REC.urlFoto(req.params.id);
+    if (!url) return res.status(404).json({ error: 'Ese ingreso no tiene foto' });
+    res.json({ url });
+  } catch (err) { res.status(500).json({ error: 'No pude generar el enlace' }); }
 });
 
 // Eliminar un pedido cargado por error o duplicado. Lo entregado es historial.

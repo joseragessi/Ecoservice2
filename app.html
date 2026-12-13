@@ -1196,6 +1196,7 @@ function renderPanolStock(){
   if(pnSalida)return renderPanolSalida();
   if(pnDevolver)return renderPanolDevolver();
   if(pnIngreso)return renderPanolIngreso();
+  if(pnLlego)return renderPanolLlego();
 
   const items=pnStock.items||[], afuera=pnStock.afuera||[];
   const vencidos=afuera.filter(m=>m.retorno_previsto&&pnDias(m.retorno_previsto)<0);
@@ -1203,8 +1204,15 @@ function renderPanolStock(){
   const afueraVis=pnFiltrarAfuera(afuera,items);
 
   $('lista').innerHTML=volver+`
-  <button onclick="pnAbrirIngreso()" style="width:100%;padding:12px;margin-bottom:10px;border:none;border-radius:12px;background:var(--brote);color:#fff;font-family:inherit;font-size:14.5px;font-weight:600;cursor:pointer">
-    ＋ Ingresar al pañol</button>
+  <button onclick="document.getElementById('pl-file').click()" style="width:100%;padding:15px;margin-bottom:8px;border:none;border-radius:12px;background:var(--brote);color:#fff;font-family:inherit;font-size:15.5px;font-weight:700;cursor:pointer">
+    📷 Llegó mercadería</button>
+  <input type="file" id="pl-file" accept="image/*" capture="environment" style="display:none" onchange="plFoto(this)">
+  <input type="file" id="pl-file-gal" accept="image/*,application/pdf" style="display:none" onchange="plFoto(this)">
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+    <button onclick="document.getElementById('pl-file-gal').click()" style="padding:11px;border:1px solid var(--linea);border-radius:12px;background:#fff;color:var(--tinta);font-family:inherit;font-size:13.5px;font-weight:600;cursor:pointer">🖼 Elegir foto o PDF</button>
+    <button onclick="pnAbrirIngreso()" style="padding:11px;border:1px solid var(--linea);border-radius:12px;background:#fff;color:var(--tinta);font-family:inherit;font-size:13.5px;font-weight:600;cursor:pointer">＋ Ingresar a mano</button>
+  </div>
+  <div id="pl-msg"></div>
   <div style="display:flex;gap:8px;margin-bottom:10px">
     <div class="tab ${pnTab==='stock'?'on':''}" onclick="pnTab='stock';render()">🧰 En el pañol (${items.length})</div>
     <div class="tab ${pnTab==='afuera'?'on':''}" onclick="pnTab='afuera';render()">📤 Afuera (${afuera.length})${vencidos.length?` <span style="color:var(--rojo)">⚠${vencidos.length}</span>`:''}</div>
@@ -1434,6 +1442,157 @@ const PN_MOTIVOS=[
   ['ajuste','⚖️ Ajuste de conteo'],
   ['otro','Otro'],
 ];
+/* ── Llegó mercadería (13-dic-2026) ───────────────────────────
+   Foto del remito o ticket → el servidor lo lee y propone a dónde va cada
+   línea → acá se revisa y se confirma. Nada se carga solo. El panel tiene la
+   misma pantalla en Abastecimiento → Llegó.
+   Destino de cada línea: 'p:<id>' pañol · 't:<pedido>:<índice>' taller ·
+   'n' ítem nuevo · 'x' no va a stock · '' falta elegir.                    */
+let pnLlego=null;
+function plFoto(input){
+  const f=input.files&&input.files[0];input.value='';if(!f)return;
+  const msg=t=>{const el=document.getElementById('pl-msg');if(el)el.innerHTML=t?`<div style="background:var(--brote-soft);border-radius:10px;padding:12px 14px;color:var(--brote-2);font-weight:600;margin-bottom:10px">${t}</div>`:'';};
+  const mandar=async(fileData,fileType)=>{
+    try{
+      const d=await api('/api/app/abastecimiento/leer',{method:'POST',body:JSON.stringify({fileData,fileType})});
+      plAbrir(d);
+    }catch(e){msg('');alert(e.message||'No pude procesar la foto');}
+  };
+  msg('📄 Leyendo el comprobante… puede tardar unos segundos');
+  if(f.type==='application/pdf'){
+    const r=new FileReader();r.onload=()=>mandar(String(r.result).split(',')[1],'application/pdf');
+    r.onerror=()=>{msg('');alert('No pude leer el archivo');};r.readAsDataURL(f);return;
+  }
+  const img=new Image();
+  img.onload=()=>{
+    const esc=Math.min(1,1800/Math.max(img.width,img.height));
+    const cv=document.createElement('canvas');cv.width=Math.round(img.width*esc);cv.height=Math.round(img.height*esc);
+    cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
+    mandar(cv.toDataURL('image/jpeg',0.86).split(',')[1],'image/jpeg');
+  };
+  img.onerror=()=>{msg('');alert('Ese archivo no es una foto ni un PDF');};
+  img.src=URL.createObjectURL(f);
+}
+function plAbrir(d){
+  pnLlego={paso:'revisar',foto_ruta:d.foto_ruta,proveedor:d.proveedor||'',numero:d.numero||'',fecha:d.fecha||'',
+    total:d.total!=null?String(d.total).replace('.',','):'',aviso:d.aviso||null,panol:d.panol||[],taller:d.taller||[],
+    lineas:(d.lineas||[]).map(l=>{const t=l.destino||{};return {descripcion:l.descripcion||'',
+      cantidad:l.cantidad_sugerida!=null?l.cantidad_sugerida:(l.cantidad||''),importe:l.importe!=null?String(l.importe).replace('.',','):'',
+      dest:t.tipo==='panol'?'p:'+t.item_id:t.tipo==='taller'?'t:'+t.pedido_id+':'+t.index:'',
+      nombre:l.descripcion||'',unidad:'u',sug:(l.sugerencias&&l.sugerencias.panol)||[]};})};
+  if(!pnLlego.lineas.length)plNuevaLinea();
+  render();window.scrollTo(0,0);
+}
+function plNuevaLinea(){pnLlego.lineas.push({descripcion:'',cantidad:'',importe:'',dest:'',nombre:'',unidad:'u',sug:[]});}
+function plFaltan(){return pnLlego?pnLlego.lineas.filter(l=>l.descripcion.trim()&&!l.dest).length:0;}
+function plQueda(l){
+  const g=pnLlego;
+  if(l.dest.indexOf('p:')===0){
+    const it=g.panol.find(x=>String(x.id)===l.dest.slice(2));if(!it)return '';
+    const q=Math.round((Number(it.disponible)+(Number(String(l.cantidad).replace(',','.'))||0))*100)/100;
+    return `<span style="color:var(--brote-2);font-weight:600">✓ quedan ${String(q).replace('.',',')} ${pnEsc(it.unidad)}</span>`;
+  }
+  if(l.dest.indexOf('t:')===0)return '<span style="color:var(--brote-2);font-weight:600">✓ queda comprado para el taller</span>';
+  if(l.dest==='x')return '<span style="color:var(--tinta-3)">queda en el registro, no suma a nada</span>';
+  if(l.dest==='n')return '<span style="color:var(--brote-2);font-weight:600">✓ se crea en el pañol</span>';
+  return '<span style="color:var(--rojo);font-weight:600">¿A dónde va?</span>';
+}
+// Se llama al escribir: actualiza el dato y el pie SIN redibujar (si se
+// redibuja, el teclado del celular se cierra a cada letra).
+function plSet(ix,campo,valor){
+  const g=pnLlego;if(!g)return;
+  if(ix<0)g[campo]=valor;else{g.lineas[ix][campo]=valor;if(campo==='descripcion'&&g.lineas[ix].dest!=='n')g.lineas[ix].nombre=valor;}
+  plPie();
+}
+function plPie(){
+  const g=pnLlego;if(!g)return;
+  g.lineas.forEach((l,ix)=>{const el=document.getElementById('pl-q'+ix);if(el)el.innerHTML=plQueda(l);});
+  const b=document.getElementById('pl-ok');if(!b)return;
+  const f=plFaltan();
+  b.disabled=!!f;b.style.opacity=f?.5:1;b.textContent=f?`Falta elegir ${f} línea${f===1?'':'s'}`:'✓ Confirmar ingreso';
+}
+function renderPanolLlego(){
+  const g=pnLlego;
+  const inp='width:100%;padding:10px 12px;border:1px solid var(--linea);border-radius:10px;font-family:inherit;font-size:15px;box-sizing:border-box;background:#fff';
+  const lbl='display:block;font-size:11.5px;font-weight:600;color:var(--tinta-2);margin:0 0 4px';
+  if(g.paso==='listo'){
+    const r=g.resultado;
+    const tarj=(t,c)=>`<div class="card" style="padding:13px 15px"><div style="font-weight:700;margin-bottom:4px">${t}</div>${c}</div>`;
+    return $('lista').innerHTML=`
+      <div style="font-size:19px;font-weight:700;margin:6px 0 2px">Ingreso guardado ✓</div>
+      <div style="font-size:13px;color:var(--tinta-2);margin-bottom:12px">${pnEsc(g.proveedor)}${g.total?' · $ '+pnEsc(g.total):''}</div>
+      ${r.al_panol.length?tarj('🧰 Al pañol',r.al_panol.map(x=>`<div style="font-size:13.5px;padding:1px 0">${pnEsc(x.nombre)} <b>+${String(x.cantidad).replace('.',',')}</b> <span style="color:var(--tinta-2)">· quedan ${String(x.queda).replace('.',',')} ${pnEsc(x.unidad)}${x.nuevo?' · ítem nuevo':''}</span></div>`).join('')):''}
+      ${r.taller.length?tarj('🔧 Para el taller',r.taller.map(x=>`<div style="font-size:13.5px;padding:1px 0">${pnEsc(x.repuestos.join(', '))} · <b>${pnEsc(x.unidad)}</b><div style="font-size:12px;color:var(--tinta-2)">${x.completo?'Quedó comprado. Falta entregarlo al taller.':'Comprado. A ese pedido todavía le falta algún repuesto.'}</div></div>`).join('')):''}
+      ${r.sin_stock?tarj('Sin stock',`<div style="font-size:13px;color:var(--tinta-2)">${r.sin_stock} línea${r.sin_stock===1?'':'s'} quedaron solo en el registro de la compra.</div>`):''}
+      ${r.errores&&r.errores.length?tarj('⚠ No se pudo cargar',r.errores.map(x=>`<div style="font-size:13px;color:var(--rojo)">${pnEsc(x)}</div>`).join('')):''}
+      <button onclick="pnLlego=null;render()" style="width:100%;margin-top:8px;padding:14px;border:none;border-radius:12px;background:var(--brote);color:#fff;font-size:15px;font-weight:600;font-family:inherit;cursor:pointer">Listo</button>
+      <button onclick="pnLlego=null;render();setTimeout(()=>{const f=document.getElementById('pl-file');if(f)f.click();},60)" style="width:100%;margin-top:8px;padding:13px;border:1px solid var(--linea);border-radius:12px;background:#fff;color:var(--tinta);font-size:14.5px;font-weight:600;font-family:inherit;cursor:pointer">Cargar otro remito</button>`;
+  }
+  const opciones=l=>{
+    const sug=g.panol.filter(it=>l.sug.indexOf(it.id)>=0), resto=g.panol.filter(it=>l.sug.indexOf(it.id)<0);
+    const op=it=>`<option value="p:${pnEsc(it.id)}" ${l.dest==='p:'+it.id?'selected':''}>${pnEsc(it.nombre)} (hay ${String(it.disponible).replace('.',',')} ${pnEsc(it.unidad)})</option>`;
+    return `<option value="" ${l.dest?'':'selected'}>— elegir a dónde va —</option>
+      ${sug.length?`<optgroup label="Parecidos en el pañol">${sug.map(op).join('')}</optgroup>`:''}
+      ${g.taller.length?`<optgroup label="Repuestos que espera el taller">${g.taller.map(c=>`<option value="t:${pnEsc(c.pedido_id)}:${c.index}" ${l.dest==='t:'+c.pedido_id+':'+c.index?'selected':''}>${pnEsc(c.unidad)} · ${pnEsc(c.descripcion)}</option>`).join('')}</optgroup>`:''}
+      <option value="n" ${l.dest==='n'?'selected':''}>＋ Ítem nuevo del pañol</option>
+      <option value="x" ${l.dest==='x'?'selected':''}>No va a stock (flete, servicio…)</option>
+      <optgroup label="Todo el pañol">${resto.map(op).join('')}</optgroup>`;
+  };
+  $('lista').innerHTML=`
+    <button onclick="if(confirm('¿Descartar este remito? No se carga nada.')){pnLlego=null;render();}" style="background:none;border:none;color:var(--brote-2);font-size:14px;font-weight:600;padding:4px 0;margin-bottom:8px;cursor:pointer">← Cancelar</button>
+    <div style="font-size:18px;font-weight:700">Revisá antes de guardar</div>
+    <div style="font-size:12.5px;color:var(--tinta-2);margin-bottom:10px">Nada se carga hasta que confirmes. Corregí lo que se haya leído mal.</div>
+    ${g.aviso?`<div style="background:#FBF0DC;color:#8A5A0B;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:10px">${pnEsc(g.aviso)}</div>`:''}
+    <div class="card" style="padding:13px 15px">
+      <label style="${lbl}">Proveedor *</label>
+      <input style="${inp}" value="${pnEsc(g.proveedor)}" placeholder="dónde se compró" oninput="plSet(-1,'proveedor',this.value)">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:9px">
+        <div><label style="${lbl}">Total</label><input style="${inp}" inputmode="decimal" value="${pnEsc(g.total)}" placeholder="si figura" oninput="plSet(-1,'total',this.value)"></div>
+        <div><label style="${lbl}">N° de comprobante</label><input style="${inp}" value="${pnEsc(g.numero)}" oninput="plSet(-1,'numero',this.value)"></div>
+      </div>
+    </div>
+    ${g.lineas.map((l,ix)=>`<div class="card" style="padding:12px 14px;${l.descripcion.trim()&&!l.dest?'border:1.5px solid var(--rojo)':''}">
+      <div style="display:flex;gap:8px;align-items:center">
+        <input style="${inp};font-weight:600" value="${pnEsc(l.descripcion)}" placeholder="qué es" oninput="plSet(${ix},'descripcion',this.value)">
+        <button onclick="pnLlego.lineas.splice(${ix},1);if(!pnLlego.lineas.length)plNuevaLinea();render()" style="border:none;background:none;color:var(--tinta-3);font-size:18px;padding:4px 6px;cursor:pointer" title="Sacar esta línea">✕</button>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+        <div><label style="${lbl}">Cantidad</label><input style="${inp}" inputmode="decimal" value="${pnEsc(l.cantidad)}" oninput="plSet(${ix},'cantidad',this.value)"></div>
+        <div><label style="${lbl}">Importe</label><input style="${inp}" inputmode="decimal" value="${pnEsc(l.importe)}" placeholder="—" oninput="plSet(${ix},'importe',this.value)"></div>
+      </div>
+      <label style="${lbl};margin-top:9px">Va a</label>
+      <select style="${inp}" onchange="pnLlego.lineas[${ix}].dest=this.value;render()">${opciones(l)}</select>
+      ${l.dest==='n'?`<div style="display:grid;grid-template-columns:1fr 90px;gap:8px;margin-top:8px">
+        <div><label style="${lbl}">Nombre en el pañol</label><input style="${inp}" value="${pnEsc(l.nombre)}" oninput="pnLlego.lineas[${ix}].nombre=this.value"></div>
+        <div><label style="${lbl}">Unidad</label><input style="${inp}" value="${pnEsc(l.unidad)}" oninput="pnLlego.lineas[${ix}].unidad=this.value"></div></div>`:''}
+      <div id="pl-q${ix}" style="font-size:12.5px;margin-top:7px">${plQueda(l)}</div>
+    </div>`).join('')}
+    <button onclick="plNuevaLinea();render()" style="width:100%;padding:11px;margin-bottom:10px;border:1.5px dashed var(--brote);border-radius:12px;background:var(--brote-soft);color:var(--brote-2);font-family:inherit;font-size:14px;font-weight:600;cursor:pointer">＋ Agregar una línea</button>
+    <button onclick="plConfirmar()" id="pl-ok" style="width:100%;padding:15px;border:none;border-radius:12px;background:var(--brote);color:#fff;font-size:15.5px;font-weight:700;font-family:inherit;cursor:pointer">✓ Confirmar ingreso</button>`;
+  plPie();
+}
+async function plConfirmar(){
+  const g=pnLlego;if(!g)return;
+  if(!g.proveedor.trim())return alert('Falta el proveedor.');
+  if(plFaltan())return alert('Falta decir a dónde va alguna línea.');
+  const lineas=g.lineas.filter(l=>l.descripcion.trim()).map(l=>{
+    const p=l.dest.split(':');
+    const destino=p[0]==='p'?{tipo:'panol',item_id:l.dest.slice(2)}
+      :p[0]==='t'?{tipo:'taller',pedido_id:p.slice(1,-1).join(':'),index:Number(p[p.length-1])}
+      :l.dest==='n'?{tipo:'nuevo',nombre:(l.nombre||l.descripcion).trim(),unidad:(l.unidad||'u').trim()}
+      :{tipo:'ninguno'};
+    return {descripcion:l.descripcion.trim(),cantidad:Number(String(l.cantidad).replace(',','.'))||null,importe:l.importe,destino};});
+  if(!lineas.length)return alert('No hay ninguna línea para cargar.');
+  const btn=document.getElementById('pl-ok');btn.disabled=true;btn.textContent='Guardando…';
+  try{
+    const r=await api('/api/app/abastecimiento/confirmar',{method:'POST',
+      body:JSON.stringify({foto_ruta:g.foto_ruta,proveedor:g.proveedor,numero:g.numero,fecha:g.fecha,total:g.total,lineas})});
+    g.paso='listo';g.resultado=r;
+    try{pnStock=await api('/api/app/panol/stock');}catch(e){}
+    render();window.scrollTo(0,0);
+  }catch(e){alert(e.message||'No pude guardar el ingreso');plPie();}
+}
+
 function pnAbrirIngreso(){
   pnIngreso={paso:'que',item:null,nuevo:false,cantidad:1,motivo:'compra',de_quien:'',nota:'',
     nombre:'',categoria:'herramienta',unidad:'u',marca:'',ubicacion:'',buscar:''};
@@ -2148,7 +2307,7 @@ function renderReferente(){
     const tope=!urgente(p)&&p.estado!=='cotizado'&&d>3;
     const estBadge=p.estado==='pedido'?'<span style="background:#FCEBEB;color:#A32D2D;border-radius:5px;padding:1px 7px;font-size:10.5px;font-weight:600">pedido</span>'
       :p.estado==='en_cotizacion'?'<span style="background:#FCF3DE;color:#854F0B;border-radius:5px;padding:1px 7px;font-size:10.5px;font-weight:600">en cotización</span>'
-      :'<span style="background:#E8F1FA;color:#3B6FB5;border-radius:5px;padding:1px 7px;font-size:10.5px;font-weight:600">cotizado · espera aprobación</span>';
+      :'<span style="background:#E8F1FA;color:#3B6FB5;border-radius:5px;padding:1px 7px;font-size:10.5px;font-weight:600">cotizado · para comprar</span>';
     return `<div class="card" style="padding:12px;border-left:4px solid ${urgente(p)?'#DC4A5B':tope?'#E8B96A':'#e3e8e3'}">
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline" onclick="refAbierto=refAbierto==='${p.id}'?null:'${p.id}';refNotaDe=null;render()">
         <b style="font-size:13.5px">${(p.items||[])[0]?(p.items[0].descripcion||'Repuesto'):'Repuesto'}</b>
@@ -2232,7 +2391,7 @@ async function refGuardarNota(id){
       accion:'nota',proveedor,precio,plazo,
       adjuntoData:refAdjunto?refAdjunto.data:undefined,adjuntoTipo:refAdjunto?refAdjunto.tipo:undefined})});
     refNotaDe=null;refAdjunto=null;
-    toast('Nota guardada → COTIZADO ✓ Espera la aprobación de José');
+    toast('Nota guardada ✓ Queda para comprar');
     abrirReferente();
   }catch(e){toast(e.message||'No pude guardar la nota');}
 }
@@ -2334,7 +2493,7 @@ async function rpGuardar(id){
     await api('/api/app/incidencia/'+id+'/repuestos',{method:'POST',body:JSON.stringify({items,nota,marca_modelo:marca,fotoData:rpFotos[id]||undefined,proveedor,precio,plazo})});
     delete rpFotos[id];
     const m=document.getElementById('rp-modal');if(m)m.remove();
-    toast(cotiza?'Pedido cotizado ✓ — queda esperando aprobación':'Pedido enviado ✓');
+    toast(cotiza?'Pedido cotizado ✓ — queda para comprar':'Pedido enviado ✓');
     abierta=id;cargar();
   }catch(e){toast('Error: '+e.message);}
 }
