@@ -37,16 +37,19 @@ const RX_DUDOSO = new RegExp([
 const RX_HYS = new RegExp([
   'matafuego', 'extintor', 'bandeja', 'contencion', 'antiderrame', 'anti derrame', 'derrame',
   'absorbente', 'botiquin', 'cartel', 'senaletica', 'senalizacion', '\\bconos?\\b',
+  // Botiquín y rotulado de productos (13-dic-2026)
+  'primeros auxilios', 'agua oxigenada', 'pervinox', 'curita', 'rotulo',
 ].join('|'));
 
 const RX_RRHH = new RegExp([
   // Ropa y calzado
-  'pantal', 'camisa', 'remera', 'buzo', 'buso', 'campera', 'gorra', 'borcego', '\\bbotas?\\b',
+  'pantal', 'camisa', 'remera', 'buzo', 'buso', 'campera', 'gorra', 'bor[cs]ego', '\\bbotas?\\b',
   'botin', 'zapat', 'mameluco', '\\bropa\\b', 'equipo completo', 'equipo de lluvia', 'piloto', 'chaleco',
   // Protección personal
   'guante', 'lente', 'anteojo', 'gafa', 'antiparra', 'protector auditivo', 'sordina',
-  'mascar', 'barbijo', 'traje', 'campana de pulveriz', 'casco', '\\bfaja', 'guardamonte', 'arnes', 'arnet',
-  'curita', 'off para mosquitos',
+  // (la campana de pulverización es parte de la mochila: va a Logística)
+  'mascar', 'barbijo', 'traje', 'casco', '\\bfaja', 'guarda ?monte', 'arnes', 'arnet',
+  'off para mosquitos',
 ].join('|'));
 
 function panolAuto(item) {
