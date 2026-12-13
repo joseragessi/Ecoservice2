@@ -1,4 +1,4 @@
-const PANEL_BUILD = '2026-12-13c · se ocultan Compras y Administración';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
+const PANEL_BUILD = '2026-12-13d · abastecimiento: insumos por objetivo';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
  
 // ── AUTO-ACTUALIZACIÓN (10-ago) ──────────────────────────────────────────────
 // Antes de esto, cada subida al repo obligaba a hacer Ctrl+Shift+R en cada
@@ -1972,6 +1972,7 @@ function insXPdf(){
    comprado se cargan proveedor y total del ticket.
    Flujo de repuestos:  para comprar → comprado → entregado al taller.      */
 let abaData=null, abaTab='comprar', abaFiltro='todo', abaBusca='', abaAbiertos={};
+let abaInsVista='item';   // 'item' = cuánto comprar de cada cosa · 'objetivo' = a quién le falta qué
 const ABA_PARA_COMPRAR=['pedido','en_cotizacion','cotizado','a_comprar'];
 function abaGrupo(p){return p.estado==='entregado'?'entregado':p.estado==='comprado'?'comprado':'para_comprar';}
 function abaDias(f){return f?Math.max(0,Math.floor((Date.now()-new Date(f))/86400000)):0;}
@@ -2097,11 +2098,49 @@ function abaInsumosFiltrados(){
     (abaFiltro==='todo'||abaFiltro===g.panol||(abaFiltro==='logistica'&&g.panol==='sin'))&&
     (!b||(g.nombre+' '+g.detalle.map(d=>d.item+' '+(d.capataz||'')+' '+(d.objetivo||'')).join(' ')).toLowerCase().includes(b)));
 }
+/* Los mismos insumos, agrupados por objetivo: a quién le falta qué. Cada
+   renglón va como lo escribió el capataz (con talle y para quién). El
+   objetivo que más espera va primero. */
+function abaInsumosPorObjetivo(){
+  const b=abaBusca.trim().toLowerCase(), m={};
+  ((abaData.insumos&&abaData.insumos.items)||[]).forEach(g=>{
+    if(!(abaFiltro==='todo'||abaFiltro===g.panol||(abaFiltro==='logistica'&&g.panol==='sin')))return;
+    g.detalle.forEach(d=>{
+      const obj=d.objetivo||'Sin objetivo';
+      if(b&&!(obj+' '+(d.capataz||'')+' '+d.item+' '+g.nombre).toLowerCase().includes(b))return;
+      const o=m[obj]||(m[obj]={objetivo:obj,capataces:new Set(),filas:[],desde:null});
+      if(d.capataz)o.capataces.add(d.capataz);
+      o.filas.push({item:d.item,cantidad:d.cantidad,panol:g.panol,estado:d.estado,fecha:d.fecha});
+      if(d.fecha&&(!o.desde||d.fecha<o.desde))o.desde=d.fecha;
+    });
+  });
+  const ord=['logistica','rrhh','hys','sin'];
+  return Object.values(m).map(o=>({...o,capataces:[...o.capataces],dias:abaDias(o.desde),
+    filas:o.filas.sort((x,y)=>ord.indexOf(x.panol)-ord.indexOf(y.panol)||String(x.item).localeCompare(String(y.item)))}))
+    .sort((x,y)=>y.dias-x.dias||x.objetivo.localeCompare(y.objetivo));
+}
+function abaInsVer(v){abaInsVista=v;abaPintarCuerpo();}
+function abaInsObjetivosHtml(objs){
+  return objs.map(o=>{
+    const id='o|'+o.objetivo, cerrado=!!abaAbiertos[id];
+    return `<div style="border:1px solid var(--linea);border-radius:11px;margin-bottom:9px;overflow:hidden">
+      <div onclick="abaAbrir(this.dataset.id)" data-id="${abaEsc(id)}" style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 13px;background:var(--papel);flex-wrap:wrap;cursor:pointer">
+        <div><span class="sub">${cerrado?'▸':'▾'}</span> <b style="font-size:13.5px">${abaEsc(o.objetivo)}</b> <span class="sub">· ${o.capataces.length?abaEsc(o.capataces.join(', '))+' · ':''}${o.filas.length} ítem${o.filas.length===1?'':'s'}</span></div>
+        <span class="aba-dias" style="color:${o.dias>=7?'var(--rojo)':o.dias>=3?'var(--diesel)':'var(--tinta-3)'}">${o.dias===0?'pedido hoy':'esperando hace '+o.dias+' día'+(o.dias===1?'':'s')}</span>
+      </div>
+      ${cerrado?'':o.filas.map(f=>{const pn=INS_PAN[f.panol]||INS_PAN.logistica;return `<div style="display:grid;grid-template-columns:1fr auto auto;gap:12px;align-items:center;padding:7px 13px;border-top:1px solid var(--linea);font-size:12.5px">
+        <span>${abaEsc(f.item)}${f.estado==='en_compra'?' <span class="badge b-blue" style="font-size:10px">en compra</span>':''}</span>
+        <span class="aba-chip" style="background:${pn.bg};color:${pn.c}">${pn.n}</span>
+        <span class="mono" style="text-align:right;min-width:74px;${f.cantidad?'font-weight:700':'color:var(--tinta-3)'}">${abaEsc(f.cantidad||'sin cantidad')}</span></div>`;}).join('')}
+    </div>`;}).join('');
+}
 function abaComprarHtml(){
   const reps=(abaData.repuestos||[]).filter(abaCoincide);
   const porComprar=reps.filter(p=>abaGrupo(p)==='para_comprar').sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
   const comprados=reps.filter(p=>abaGrupo(p)==='comprado').sort((a,b)=>new Date(a.comprado_at||a.created_at)-new Date(b.comprado_at||b.created_at));
   const ins=abaInsumosFiltrados(), info=abaData.insumos||{};
+  const porObj=abaInsVista==='objetivo', objs=porObj?abaInsumosPorObjetivo():[];
+  const nIns=porObj?objs.reduce((a,o)=>a+o.filas.length,0):ins.length;
   const verTaller=abaFiltro==='todo'||abaFiltro==='taller', verIns=abaFiltro!=='taller';
   const masViejo=porComprar.length?abaDias(porComprar[0].created_at):0;
   const mes=new Date().toLocaleDateString('sv-SE',{timeZone:'America/Argentina/Cordoba'}).slice(0,7);
@@ -2125,14 +2164,19 @@ function abaComprarHtml(){
   </div>`;
   const colIns=!verIns?'':`<div class="panel">
     <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap;margin-bottom:10px">
-      <div><div class="panel-title" style="margin-bottom:4px">📦 Insumos para comprar · ${ins.length}</div>
-        <div class="sub" style="font-size:12px">Lo que los pañoles todavía no tienen, sumado por ítem. Tocá una fila para ver quién lo pidió.</div></div>
-      <div style="display:flex;gap:6px">
-        <button class="btn ghost" style="padding:6px 12px;font-size:12.5px" onclick="abaCopiar()" ${ins.length?'':'disabled'}>📋 Copiar</button>
-        <button class="btn ghost" style="padding:6px 12px;font-size:12.5px" onclick="abaPdf()" ${ins.length?'':'disabled'}>PDF</button>
+      <div><div class="panel-title" style="margin-bottom:4px">📦 Insumos para comprar · ${porObj?nIns+' en '+objs.length+' objetivo'+(objs.length===1?'':'s'):ins.length}</div>
+        <div class="sub" style="font-size:12px">${porObj?'A quién le falta qué. El objetivo que más espera va primero.':'Lo que los pañoles todavía no tienen, sumado por ítem. Tocá una fila para ver quién lo pidió.'}</div></div>
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+        <div class="toggle-imp" style="margin:0">
+          <button class="${porObj?'':'on'}" onclick="abaInsVer('item')">Por ítem</button>
+          <button class="${porObj?'on':''}" onclick="abaInsVer('objetivo')">Por objetivo</button>
+        </div>
+        <button class="btn ghost" style="padding:6px 12px;font-size:12.5px" onclick="abaCopiar()" ${nIns?'':'disabled'}>📋 Copiar</button>
+        <button class="btn ghost" style="padding:6px 12px;font-size:12.5px" onclick="abaPdf()" ${nIns?'':'disabled'}>PDF</button>
       </div></div>
     ${abaData.insumos_error?`<div class="sub" style="color:var(--rojo)">${abaEsc(abaData.insumos_error)}</div>`:''}
-    ${ins.length?`<div style="border:1px solid var(--linea);border-radius:11px;overflow:hidden"><table class="aba-t">
+    ${porObj?(objs.length?abaInsObjetivosHtml(objs):`<div class="empty" style="height:90px"><div>${abaBusca?'Ningún insumo coincide.':'No hay insumos pendientes de compra ✓'}</div></div>`)
+    :ins.length?`<div style="border:1px solid var(--linea);border-radius:11px;overflow:hidden"><table class="aba-t">
       <thead><tr><th>Ítem</th><th>Pañol</th><th class="num">Cantidad pedida</th></tr></thead><tbody>
       ${ins.map(g=>{
         const pn=INS_PAN[g.panol]||INS_PAN.logistica, id=g.panol+'|'+g.clave, ab=!!abaAbiertos[id];
@@ -2261,6 +2305,10 @@ function abaFoto(id){
     .catch(e=>toast(e.message||'No pude abrir la foto','error'));
 }
 function abaListaTexto(){
+  if(abaInsVista==='objetivo'){
+    return abaInsumosPorObjetivo().map(o=>o.objetivo.toUpperCase()+(o.capataces.length?' · '+o.capataces.join(', '):'')+(o.dias?' · espera hace '+o.dias+' día'+(o.dias===1?'':'s'):'')+'\n'+
+      o.filas.map(f=>'• '+f.item+(f.cantidad?' — '+f.cantidad:'')+' ('+(INS_PAN[f.panol]||{n:f.panol}).n+')').join('\n')).join('\n\n');
+  }
   const ins=abaInsumosFiltrados();
   const orden=['logistica','rrhh','hys','sin'];
   return orden.filter(k=>ins.some(g=>g.panol===k)).map(k=>
@@ -2269,12 +2317,13 @@ function abaListaTexto(){
 }
 function abaCopiar(){
   const t=abaListaTexto();if(!t)return;
-  navigator.clipboard.writeText('INSUMOS PARA COMPRAR · '+fechaAR(new Date().toISOString())+'\n\n'+t)
+  navigator.clipboard.writeText('INSUMOS PARA COMPRAR'+(abaInsVista==='objetivo'?' POR OBJETIVO':'')+' · '+fechaAR(new Date().toISOString())+'\n\n'+t)
     .then(()=>toast('Lista copiada — pegala en WhatsApp o donde quieras'))
     .catch(()=>toast('No pude copiar','error'));
 }
 function abaPdf(){
-  const ins=abaInsumosFiltrados();if(!ins.length)return;
+  const porObj=abaInsVista==='objetivo', objs=porObj?abaInsumosPorObjetivo():[];
+  const ins=abaInsumosFiltrados();if(porObj?!objs.length:!ins.length)return;
   const w=window.open('','_blank');
   if(!w){alert('El navegador bloqueó la ventana del PDF. Permití las ventanas emergentes para el panel.');return;}
   const e=abaEsc, orden=['logistica','rrhh','hys','sin'];
@@ -2285,8 +2334,11 @@ function abaPdf(){
     th{text-align:left;font-size:9.5px;letter-spacing:.06em;text-transform:uppercase;color:#6b766e;border-bottom:1px solid #8A958D;padding:4px 5px}
     td{padding:4px 5px;border-bottom:1px solid #e6eae6;vertical-align:top}.n{white-space:nowrap;text-align:right}.c{width:26px}
     .q{color:#6b766e;font-size:10.5px}</style></head><body>
-    <div class="cab"><h1>Insumos para comprar</h1><div class="s">EcoService · ${fechaAR(new Date().toISOString())} · ${ins.length} ítems</div></div>
-    ${orden.filter(k=>ins.some(g=>g.panol===k)).map(k=>`<h2>${e((INS_PAN[k]||{n:k}).n)}</h2><table>
+    <div class="cab"><h1>Insumos para comprar${porObj?' · por objetivo':''}</h1><div class="s">EcoService · ${fechaAR(new Date().toISOString())} · ${porObj?objs.reduce((a,o)=>a+o.filas.length,0)+' ítems en '+objs.length+' objetivos':ins.length+' ítems'}</div></div>
+    ${porObj?objs.map(o=>`<h2>${e(o.objetivo)} <span class="q">· ${e(o.capataces.join(', '))}${o.dias?' · espera hace '+o.dias+' día'+(o.dias===1?'':'s'):''}</span></h2><table>
+      <tr><th class="c">✓</th><th>Ítem</th><th>Pañol</th><th class="n">Cantidad</th></tr>
+      ${o.filas.map(f=>`<tr><td class="c">☐</td><td>${e(f.item)}</td><td class="q">${e((INS_PAN[f.panol]||{n:f.panol}).n)}</td><td class="n"><b>${e(f.cantidad||'—')}</b></td></tr>`).join('')}</table>`).join('')
+    :orden.filter(k=>ins.some(g=>g.panol===k)).map(k=>`<h2>${e((INS_PAN[k]||{n:k}).n)}</h2><table>
       <tr><th class="c">✓</th><th>Ítem</th><th>Quién lo pidió</th><th class="n">Cantidad</th></tr>
       ${ins.filter(g=>g.panol===k).map(g=>`<tr><td class="c">☐</td><td><b>${e(g.nombre)}</b></td>
         <td class="q">${g.detalle.map(d=>e((d.capataz||'—')+(d.objetivo?' ('+d.objetivo+')':'')+(d.cantidad?': '+d.cantidad:''))).join(' · ')}</td>
