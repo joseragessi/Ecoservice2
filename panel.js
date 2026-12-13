@@ -1,4 +1,4 @@
-const PANEL_BUILD = '2026-12-13b · abastecimiento: llegó (foto del remito)';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
+const PANEL_BUILD = '2026-12-13c · se ocultan Compras y Administración';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
  
 // ── AUTO-ACTUALIZACIÓN (10-ago) ──────────────────────────────────────────────
 // Antes de esto, cada subida al repo obligaba a hacer Ctrl+Shift+R en cada
@@ -493,7 +493,9 @@ function misModulos(){
 
    El código queda entero: para volver a mostrarlos, sacá el módulo de esta
    lista. Las vistas siguen funcionando si alguien entra por URL. */
-const MODULOS_OCULTOS=['costos','reportes'];
+// 13-dic: se ocultan también Compras y Administración, para todos (pedido de
+// José). Los datos, las rutas del servidor y el bot siguen igual.
+const MODULOS_OCULTOS=['costos','reportes','compras','administracion'];
 
 function puedeVer(mod){
   if(MODULOS_OCULTOS.includes(mod))return false;
@@ -638,6 +640,8 @@ function programarAutoRefresh(v){
   },CAMBIOS_CADA_MS);
 }
 function go(v){
+  // Un módulo oculto no es un problema de permisos: no se avisa nada.
+  if(MODULOS_OCULTOS.includes(v))return;
   if(!puedeVer(v)){toastPermiso();return;}
   _vistaActual=v;
   document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
