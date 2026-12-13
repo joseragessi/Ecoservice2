@@ -5,6 +5,7 @@ const cambios = require('./cambios');
 const { validarItemPanol } = require('./panol_reglas');
 const ORD = require('./ordenes');
 const PAN = require('./panoles');
+const ABA = require('./abastecimiento');
 const { xlsx } = require('./xlsx_mini');
 const { crearOrden, centrosDeCosto, unidadesTextoCompras } = require('./ordenes_db');
 const crypto  = require('crypto');
@@ -43,7 +44,8 @@ function usuarios() {
 // todo. Los usuarios de PANEL_USERS (env) son admin siempre — así José nunca
 // puede quedar afuera aunque la tabla se rompa.
 // 30-sep: + 'administracion' (facturación de ventas), asignable a cada usuario.
-const MODULOS_PANEL = ['dashboard','facturas','insumos','combustible','costos','compras','reparaciones','stock','movimientos','maestros','administracion'];
+// 13-dic: + 'abastecimiento' (compras del taller y de insumos en un solo lugar).
+const MODULOS_PANEL = ['dashboard','facturas','insumos','combustible','costos','compras','abastecimiento','reparaciones','stock','movimientos','maestros','administracion'];
 function moduloDeRuta(p) {
   if (p.startsWith('/api/dashboard'))     return 'dashboard';
   if (p.startsWith('/api/facturas'))      return 'facturas';
@@ -52,6 +54,7 @@ function moduloDeRuta(p) {
   if (p.startsWith('/api/costos'))        return 'costos';
   if (p.startsWith('/api/viajes'))        return 'bateas';
   if (p.startsWith('/api/compras'))       return 'compras';
+  if (p.startsWith('/api/abastecimiento')) return 'abastecimiento';
   if (p.startsWith('/api/facturacion'))   return 'administracion';
   if (p.startsWith('/api/reparaciones') || p.startsWith('/api/services')) return 'reparaciones';
   if (p.startsWith('/api/stock'))         return 'stock';
@@ -1040,7 +1043,10 @@ router.get('/api/dashboard', auth, async (req, res) => {
  
     // ── Plata frenada en el circuito de repuestos
     const repuestos = repu.data || [];
-    const esperandoAprob = repuestos.filter(r => r.estado === 'cotizado');
+    // 13-dic: ya no hay aprobación. Lo que traba al taller es lo que lleva
+    // más de 3 días esperando que alguien lo compre.
+    const esperandoAprob = repuestos.filter(r => ABA.PARA_COMPRAR.includes(r.estado)
+      && diasDesde(r.created_at) > 3);
     const repuestosFrenados = {
       cotizados: esperandoAprob.length,
       monto: esperandoAprob.reduce((a, r) => a + (Number(r.nota_precio) || 0), 0),
@@ -1103,9 +1109,9 @@ router.get('/api/dashboard', auth, async (req, res) => {
     if (paradasViejas.length) alertas.push({ nivel: 'alto', modulo: 'reparaciones',
       texto: `${paradasViejas.length} máquina(s) parada(s) hace 3 días o más`,
       detalle: paradasViejas.slice(0, 3).map(p => `${p.equipo} (${p.dias} d)`).join(' · ') });
-    if (repuestosFrenados.cotizados) alertas.push({ nivel: 'alto', modulo: 'compras',
-      texto: `${repuestosFrenados.cotizados} pedido(s) de repuestos esperando tu aprobación`,
-      detalle: repuestosFrenados.monto ? '$' + Math.round(repuestosFrenados.monto).toLocaleString('es-AR') + ' frenados' : '' });
+    if (repuestosFrenados.cotizados) alertas.push({ nivel: 'alto', modulo: 'abastecimiento',
+      texto: `${repuestosFrenados.cotizados} pedido(s) de repuestos esperando compra hace más de 3 días`,
+      detalle: 'El taller los está esperando' });
     if (estancadas.length) alertas.push({ nivel: 'medio', modulo: 'reparaciones',
       texto: `${estancadas.length} reparación(es) abiertas hace más de 7 días`,
       detalle: estancadas.slice(0, 3).map(e => `${e.equipo} (${e.dias} d)`).join(' · ') });
@@ -4020,6 +4026,105 @@ router.post('/api/compras/repuestos/:id/estado', auth, async (req, res) => {
   }
 });
  
+// ══════════════════════════════════════════════════════════════
+// ABASTECIMIENTO (13-dic-2026)
+// Un solo lugar para el que compra: repuestos del taller + insumos de los
+// capataces. Reemplaza a Compras → Repuestos. Sin aprobación y sin orden de
+// compra automática: el pedido del mecánico es el pedido de compra, y al
+// marcarlo comprado se cargan proveedor y total del ticket (obligatorios:
+// es lo único que permite saber cuánto se gasta por unidad).
+// ══════════════════════════════════════════════════════════════
+const SEL_REPUESTO_ABA = '*, incidencias(id, prioridad, estado, equipo_parado, numero_unidad, tipo_equipo, tipo_falla, created_at, equipos(nombre,tipo), objetivos(nombre), mecanicos(nombre))';
+
+router.get('/api/abastecimiento', auth, async (req, res) => {
+  try {
+    const [rep, ins, reglas] = await Promise.all([
+      supabase.from('repuestos_taller').select(SEL_REPUESTO_ABA).order('created_at', { ascending: false }).limit(400),
+      supabase.from('pedidos_insumos')
+        .select('*, pedidos_insumos_items(*), capataces(nombre), objetivos(nombre)')
+        .not('estado', 'in', '(entregado,cancelado)').order('created_at', { ascending: false }),
+      PAN.cargarReglas(supabase),
+    ]);
+    if (rep.error) throw rep.error;
+    // Si Insumos falla, los repuestos se muestran igual (y al revés no aplica:
+    // sin repuestos no hay pantalla).
+    const hoy = PAN.hoyCba();
+    const pedidos = ins.error ? [] : (ins.data || []).map(p => PAN.anotarPedido(p, reglas, hoy));
+    const repuestos = rep.data || [];
+    const proveedores = [...new Set(repuestos.flatMap(r => String(r.nota_proveedor || '').split(' · '))
+      .map(x => x.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    res.json({ repuestos, insumos: ABA.listaInsumos(pedidos), insumos_error: ins.error ? 'No pude cargar los insumos' : null, proveedores });
+  } catch (err) {
+    console.error('abastecimiento:', err.message || err);
+    res.status(500).json({ error: 'Error cargando Abastecimiento' });
+  }
+});
+
+// Marcar comprado (o corregir proveedor/total de uno ya comprado).
+router.post('/api/abastecimiento/repuestos/:id/comprado', auth, async (req, res) => {
+  try {
+    const { data: ped } = await supabase.from('repuestos_taller').select('*').eq('id', req.params.id).maybeSingle();
+    if (!ped) return res.status(404).json({ error: 'Pedido inexistente' });
+    const r = ABA.aplicarCompra(ped, req.body || {}, req.usuario);
+    if (r.error) return res.status(400).json({ error: r.error });
+    const { data, error } = await supabase.from('repuestos_taller')
+      .update(r.patch).eq('id', req.params.id).select(SEL_REPUESTO_ABA).single();
+    if (error) throw error;
+    // Pedidos viejos que ya tenían orden de compra: se le completa el monto
+    // para que no quede "sin cotización". Los nuevos no tienen orden.
+    if (ped.orden_compra_id) {
+      try {
+        const { data: oc } = await supabaseCompras.from('ordenes_compra').select('*').eq('id', ped.orden_compra_id).single();
+        if (oc && oc.estado !== 'facturada' && oc.estado !== 'anulada') {
+          const total = Number(r.patch.nota_precio) || Number(oc.total_estimado) || 0;
+          const d2 = { ...(oc.data || {}), tramo: ORD.tramoDeMonto(total), sin_cotizacion: !total,
+            precio_cargado_al_comprar: true, precio_cargado_por: req.usuario || null, precio_cargado_at: new Date().toISOString() };
+          await supabaseCompras.from('ordenes_compra')
+            .update({ total_estimado: total, proveedor: r.patch.nota_proveedor || oc.proveedor, data: d2 }).eq('id', oc.id);
+        }
+      } catch (e) { console.error('[abastecimiento] no pude completar la orden vieja', e.message); }
+    }
+    console.log(`[abastecimiento] ${r.correccion ? 'corrección' : 'comprado'} · ${req.usuario || 'panel'} · ${r.patch.nota_proveedor} · $${r.patch.nota_precio}${r.faltan ? ' · faltan ' + r.faltan : ''}`);
+    res.json({ pedido: data, completo: !!r.completo, faltan: r.faltan || 0, correccion: !!r.correccion });
+  } catch (err) {
+    console.error('abastecimiento comprado:', err.message || err);
+    res.status(500).json({ error: 'No pude guardar la compra' });
+  }
+});
+
+router.post('/api/abastecimiento/repuestos/:id/entregado', auth, async (req, res) => {
+  try {
+    const { data: ped } = await supabase.from('repuestos_taller').select('estado').eq('id', req.params.id).maybeSingle();
+    if (!ped) return res.status(404).json({ error: 'Pedido inexistente' });
+    if (ped.estado === 'entregado') return res.status(422).json({ error: 'Ya estaba entregado.' });
+    if (ped.estado !== 'comprado') return res.status(422).json({ error: 'Primero marcalo comprado: todavía falta algún repuesto.' });
+    const ahora = new Date().toISOString();
+    const { data, error } = await supabase.from('repuestos_taller')
+      .update({ estado: 'entregado', estado_desde: ahora, entregado_at: ahora })
+      .eq('id', req.params.id).select(SEL_REPUESTO_ABA).single();
+    if (error) throw error;
+    res.json({ pedido: data });
+  } catch (err) {
+    console.error('abastecimiento entregado:', err.message || err);
+    res.status(500).json({ error: 'No pude marcarlo entregado' });
+  }
+});
+
+// Eliminar un pedido cargado por error o duplicado. Lo entregado es historial.
+router.delete('/api/abastecimiento/repuestos/:id', auth, async (req, res) => {
+  try {
+    const { data: ped } = await supabase.from('repuestos_taller').select('estado').eq('id', req.params.id).maybeSingle();
+    if (!ped) return res.status(404).json({ error: 'Pedido inexistente' });
+    if (ped.estado === 'entregado' || ped.estado === 'comprado') return res.status(422).json({ error: 'Un pedido ya comprado no se elimina (es historial de gasto).' });
+    const { error } = await supabase.from('repuestos_taller').delete().eq('id', req.params.id);
+    if (error) throw error;
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('abastecimiento eliminar:', err.message || err);
+    res.status(500).json({ error: 'No pude eliminar el pedido' });
+  }
+});
+
 // Agregar una observación desde el panel (queda en el mismo hilo que las del
 // mecánico y viaja en el próximo aviso de estado al capataz)
 router.post('/api/reparaciones/:id/comentario', auth, async (req, res) => {

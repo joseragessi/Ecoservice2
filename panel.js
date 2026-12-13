@@ -1,4 +1,4 @@
-const PANEL_BUILD = '2026-12-12e · reparaciones: detalle según lo que más se usa';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
+const PANEL_BUILD = '2026-12-13 · abastecimiento: compras de taller e insumos';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
  
 // ── AUTO-ACTUALIZACIÓN (10-ago) ──────────────────────────────────────────────
 // Antes de esto, cada subida al repo obligaba a hacer Ctrl+Shift+R en cada
@@ -537,6 +537,7 @@ async function iniciar(){
   document.getElementById('hoy').textContent=new Date().toLocaleDateString('es-AR',{month:'short',year:'numeric'});
   asegurarNavCostos();
   asegurarNavAdmin();
+  asegurarNavAbast();
   aplicarPermisosNav();
   // En paralelo: son independientes, y esperar una detrás de otra duplicaba
   // el tiempo hasta ver la primera pantalla (~1 s en vez de ~0,5).
@@ -575,7 +576,7 @@ async function refrescarContadores(){
 }
  
 /* ===== Navegación ===== */
-const CRUMB={administracion:'Administración',dashboard:'Dashboard',costos:'Cost Intelligence',bateas:'Bateas',insumos:'Insumos',combustible:'Combustible',reparaciones:'Reparaciones',maestros:'Maestros',compras:'Compras',stock:'Stock',movimientos:'Movimientos'};
+const CRUMB={abastecimiento:'Abastecimiento',administracion:'Administración',dashboard:'Dashboard',costos:'Cost Intelligence',bateas:'Bateas',insumos:'Insumos',combustible:'Combustible',reparaciones:'Reparaciones',maestros:'Maestros',compras:'Compras',stock:'Stock',movimientos:'Movimientos'};
 let _vistaActual=null;
 // AJUSTE 11-ago (pedido de José): la pantalla se recargaba sola cada 5 minutos
 // y era molesto. Ahora cada 4 horas — alcanza de sobra, y si querés datos
@@ -651,6 +652,7 @@ function go(v){
   if(v==='reparaciones')vReparaciones(view);
   if(v==='maestros')vMaestros(view);
   if(v==='compras')vCompras(view);
+  if(v==='abastecimiento')vAbastecimiento(view);
   if(v==='administracion')vAdministracion(view);
   if(v==='stock')vStock(view);
   if(v==='movimientos')vMovimientos(view);
@@ -1166,7 +1168,7 @@ async function vDashboard(view){
         paradas.length?(paradas.filter(p=>p.dias>=3).length?paradas.filter(p=>p.dias>=3).length+' hace 3 días o más':'la más vieja hace '+paradas[0].dias+' d'):'ninguna ✓',
         paradas.filter(p=>p.dias>=3).length?{bg:'var(--rojo-soft)',col:'var(--rojo)',subCol:'var(--rojo)'}:null,"go('reparaciones')")}
       ${kpi('Trabadas',(estancadas.length||0)+(rf.cotizados||0),
-        `${estancadas.length} reparación(es) +7 d · ${rf.cotizados||0} repuesto(s) sin aprobar`,
+        `${estancadas.length} reparación(es) +7 d · ${rf.cotizados||0} repuesto(s) sin comprar hace +3 d`,
         (estancadas.length+(rf.cotizados||0))?{bg:'var(--diesel-soft)',col:'var(--diesel)',subCol:'var(--diesel)'}:null,"go('reparaciones')")}
     </div>
  
@@ -1959,6 +1961,335 @@ function insXPdf(){
   setTimeout(()=>{try{w.focus();w.print();}catch(e){}},400);
 }
  
+/* ===== ABASTECIMIENTO (13-dic-2026) =====
+   Un solo lugar para el que compra: repuestos del taller + insumos de los
+   capataces. Reemplaza a Compras → Repuestos. Sin aprobación ni orden de
+   compra: el pedido del mecánico es el pedido de compra, y al marcarlo
+   comprado se cargan proveedor y total del ticket.
+   Flujo de repuestos:  para comprar → comprado → entregado al taller.      */
+let abaData=null, abaTab='comprar', abaFiltro='todo', abaBusca='', abaAbiertos={};
+const ABA_PARA_COMPRAR=['pedido','en_cotizacion','cotizado','a_comprar'];
+function abaGrupo(p){return p.estado==='entregado'?'entregado':p.estado==='comprado'?'comprado':'para_comprar';}
+function abaDias(f){return f?Math.max(0,Math.floor((Date.now()-new Date(f))/86400000)):0;}
+function abaEsc(v){return String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function abaUnidad(p){const i=p.incidencias||{};return {tipo:i.tipo_equipo||(i.equipos&&(i.equipos.nombre||i.equipos.tipo))||'Equipo',num:i.numero_unidad||'—',obj:i.objetivos?i.objetivos.nombre:'',mec:(i.mecanicos&&i.mecanicos.nombre)||String(p.pedido_por||'—').replace('Panel · ','')};}
+function abaCant(g){
+  const n=g.total?String(g.total).replace('.',','):'';
+  const u=g.total&&g.unidad?' '+g.unidad:'';
+  if(g.total&&g.sin_cantidad)return n+u+' <span class="sub" style="font-weight:400">+ '+g.sin_cantidad+' sin cantidad</span>';
+  return g.total?n+u:'<span class="sub" style="font-weight:400">sin cantidad</span>';
+}
+function asegurarNavAbast(){
+  if(document.querySelector('.nav-item[data-v="abastecimiento"]'))return;
+  const nav=document.getElementById('nav');if(!nav)return;
+  const ref=nav.querySelector('.nav-item[data-v="compras"]');
+  const el=document.createElement('div');
+  el.className='nav-item';el.dataset.v='abastecimiento';el.onclick=()=>go('abastecimiento');
+  el.innerHTML=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 4h2l2.4 11h10.2L20 7H6.2"/><circle cx="9" cy="19" r="1.4"/><circle cx="17" cy="19" r="1.4"/></svg>Abastecimiento <span class="nav-count" id="c-abastecimiento" style="display:none">0</span>`;
+  if(ref)nav.insertBefore(el,ref);else nav.appendChild(el);
+}
+function abaEstilos(){
+  if(document.getElementById('aba-styles'))return;
+  const st=document.createElement('style');st.id='aba-styles';
+  st.textContent=`
+    .aba-dos{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+    .aba-dos.una{grid-template-columns:1fr}
+    @media(max-width:1150px){.aba-dos{grid-template-columns:1fr}}
+    .aba-ped{border:1px solid var(--linea);border-radius:11px;padding:11px 13px;margin-bottom:9px;display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center;background:var(--blanco)}
+    @media(max-width:560px){.aba-ped{grid-template-columns:1fr}}
+    .aba-dias{font-family:'JetBrains Mono',monospace;font-size:11.5px;font-weight:700}
+    .aba-chip{display:inline-block;font-size:10.5px;font-weight:700;border-radius:6px;padding:1px 7px;white-space:nowrap}
+    .aba-t{width:100%;border-collapse:collapse}
+    .aba-t th{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--tinta-3);text-align:left;padding:7px 8px;background:var(--papel)}
+    .aba-t td{padding:8px;border-top:1px solid var(--linea);vertical-align:middle;font-size:12.5px}
+    .aba-t tr.fila{cursor:pointer}.aba-t tr.fila:hover td{background:var(--hueso)}
+    .aba-t .num{text-align:right;font-family:'JetBrains Mono',monospace;white-space:nowrap}
+    .aba-det td{background:var(--hueso);font-size:12px;padding:6px 8px 9px 22px}
+    .aba-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px}
+    @media(max-width:900px){.aba-kpis{grid-template-columns:1fr 1fr}}`;
+  document.head.appendChild(st);
+}
+async function vAbastecimiento(view){
+  abaEstilos();
+  if(!abaData)view.innerHTML='<div class="cargando-v">Cargando…</div>';
+  try{abaData=await api('/api/abastecimiento');}
+  catch(e){view.innerHTML=`<div class="cargando-v">${abaEsc(e.message||'No pude cargar Abastecimiento.')}</div>`;return;}
+  abaPintar();
+}
+function abaIr(t){abaTab=t;abaPintar();}
+function abaFiltrar(f){abaFiltro=f;abaPintar();}
+function abaBuscar(v){abaBusca=v;abaPintarCuerpo();}
+function abaCoincide(p){
+  const b=abaBusca.trim().toLowerCase();if(!b)return true;
+  const u=abaUnidad(p);
+  return [u.tipo,u.num,u.obj,u.mec,p.nota_proveedor||'',...(p.items||[]).map(i=>i.descripcion+' '+(i.codigo||''))].join(' ').toLowerCase().includes(b);
+}
+function abaPintar(){
+  const view=document.getElementById('view');if(!view||!abaData||_vistaActual!=='abastecimiento')return;
+  const reps=abaData.repuestos||[], ins=(abaData.insumos&&abaData.insumos.items)||[];
+  const porComprar=reps.filter(p=>abaGrupo(p)==='para_comprar');
+  const comprados=reps.filter(p=>abaGrupo(p)==='comprado');
+  const nComprar=porComprar.length+ins.length;
+  const c=document.getElementById('c-abastecimiento');
+  if(c){c.textContent=porComprar.length;c.style.display=porComprar.length?'':'none';}
+  view.innerHTML=`
+  <div class="view-head"><div><div class="view-title">Abastecimiento</div>
+    <div class="view-desc">Todo lo que hay que comprar: repuestos del taller e insumos que piden los capataces</div></div></div>
+  <div class="toggle-imp" style="margin-bottom:12px">
+    <button class="${abaTab==='comprar'?'on':''}" onclick="abaIr('comprar')">Para comprar · ${nComprar}</button>
+    <button class="${abaTab==='historial'?'on':''}" onclick="abaIr('historial')">Historial y gasto</button>
+  </div>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
+    <div class="toggle-imp" style="margin:0">
+      ${[['todo','Todo'],['taller','🔧 Taller'],['logistica','🧰 Logística'],['rrhh','👕 RRHH'],['hys','🦺 HyS']].map(([k,l])=>
+        `<button class="${abaFiltro===k?'on':''}" onclick="abaFiltrar('${k}')">${l}</button>`).join('')}
+    </div>
+    <input class="busca" id="aba-q" style="width:250px" placeholder="Buscar repuesto, unidad, insumo…" value="${abaEsc(abaBusca)}" oninput="abaBuscar(this.value)">
+  </div>
+  <div id="aba-cuerpo"></div>`;
+  abaPintarCuerpo();
+}
+function abaPintarCuerpo(){
+  const cont=document.getElementById('aba-cuerpo');if(!cont||!abaData)return;
+  cont.innerHTML=abaTab==='historial'?abaHistorialHtml():abaComprarHtml();
+}
+function abaTarjeta(p){
+  const u=abaUnidad(p), i=p.incidencias||{}, its=p.items||[];
+  const dias=abaDias(p.created_at), g=abaGrupo(p);
+  const col=g==='comprado'?'var(--azul)':dias>=7?'var(--rojo)':dias>=3?'var(--diesel)':'var(--linea-2)';
+  const nComp=its.filter(x=>x.comprado).length;
+  const parcial=g==='para_comprar'&&nComp>0;
+  return `<div class="aba-ped" style="border-left:4px solid ${col}">
+    <div>
+      <div style="display:flex;gap:7px;align-items:center;flex-wrap:wrap">
+        ${prioBadge(i.prioridad)}<b style="font-size:13.5px">${abaEsc(u.tipo)}</b> <span class="uni-num">${abaEsc(u.num)}</span>
+        ${i.equipo_parado?'<span class="badge" style="background:#FCEBED;color:#A32D2D">⛔ parada</span>':''}
+        <span class="sub" style="font-size:12px">${u.obj?abaEsc(u.obj)+' · ':''}pidió ${abaEsc(u.mec)}</span>
+      </div>
+      <div style="margin:6px 0 4px">${its.map(x=>`<div style="font-size:12.5px;padding:1px 0;${x.comprado&&g==='para_comprar'?'color:var(--tinta-3);text-decoration:line-through':''}">
+        <span class="mono" style="color:var(--tinta-2)">x${abaEsc(x.cantidad||1)}</span> ${abaEsc(x.descripcion)}${x.codigo?' <span class="sub">· '+abaEsc(x.codigo)+'</span>':''}</div>`).join('')||'<div class="sub">Sin ítems</div>'}</div>
+      ${p.marca_modelo?`<div class="sub" style="font-size:11.5px">${abaEsc(p.marca_modelo)}</div>`:''}
+      ${p.nota?`<div class="sub" style="font-size:11.5px;font-style:italic">💬 ${abaEsc(p.nota)}</div>`:''}
+      <div style="margin-top:5px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+        ${g==='comprado'
+          ?`<span class="sub" style="font-size:12px">Comprado en <b style="color:var(--tinta)">${abaEsc(p.nota_proveedor||'—')}</b> · <b class="mono" style="color:var(--tinta)">${p.nota_precio?money(p.nota_precio):'sin costo'}</b>${p.comprado_at?' · '+fechaAR(p.comprado_at):''}</span>`
+          :`<span class="aba-dias" style="color:${dias>=7?'var(--rojo)':dias>=3?'var(--diesel)':'var(--tinta-3)'}">${dias===0?'pedido hoy':'esperando hace '+dias+' día'+(dias===1?'':'s')}</span>
+            ${parcial?`<span class="badge b-amber">ya se compraron ${nComp} de ${its.length}</span>`:''}`}
+        ${p.foto_ruta?`<a href="#" onclick="event.preventDefault();abaFoto('${p.id}')" style="color:var(--azul);font-size:12px">📷 foto</a>`:''}
+        ${puedeVer('reparaciones')&&i.id?`<a href="#" onclick="event.preventDefault();repSelId='${i.id}';go('reparaciones')" style="color:var(--azul);font-size:12px">ver reparación →</a>`:''}
+        ${g==='para_comprar'&&!parcial?`<a href="#" onclick="event.preventDefault();abaEliminar('${p.id}')" class="sub" style="font-size:11.5px">eliminar</a>`:''}
+      </div>
+    </div>
+    <div>${g==='comprado'
+      ?`<button class="btn" style="white-space:nowrap" onclick="abaEntregar('${p.id}')">📦 Entregar al taller</button>`
+      :`<button class="btn" style="white-space:nowrap" onclick="abaComprar('${p.id}')">🛒 Comprado</button>`}</div>
+  </div>`;
+}
+function abaInsumosFiltrados(){
+  const b=abaBusca.trim().toLowerCase();
+  return ((abaData.insumos&&abaData.insumos.items)||[]).filter(g=>
+    (abaFiltro==='todo'||abaFiltro===g.panol||(abaFiltro==='logistica'&&g.panol==='sin'))&&
+    (!b||(g.nombre+' '+g.detalle.map(d=>d.item+' '+(d.capataz||'')+' '+(d.objetivo||'')).join(' ')).toLowerCase().includes(b)));
+}
+function abaComprarHtml(){
+  const reps=(abaData.repuestos||[]).filter(abaCoincide);
+  const porComprar=reps.filter(p=>abaGrupo(p)==='para_comprar').sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+  const comprados=reps.filter(p=>abaGrupo(p)==='comprado').sort((a,b)=>new Date(a.comprado_at||a.created_at)-new Date(b.comprado_at||b.created_at));
+  const ins=abaInsumosFiltrados(), info=abaData.insumos||{};
+  const verTaller=abaFiltro==='todo'||abaFiltro==='taller', verIns=abaFiltro!=='taller';
+  const masViejo=porComprar.length?abaDias(porComprar[0].created_at):0;
+  const mes=new Date().toLocaleDateString('sv-SE',{timeZone:'America/Argentina/Cordoba'}).slice(0,7);
+  const gastoMes=(abaData.repuestos||[]).filter(p=>p.comprado_at&&String(p.comprado_at).slice(0,7)===mes).reduce((a,p)=>a+(Number(p.nota_precio)||0),0);
+  const kpis=`<div class="aba-kpis">
+    <div class="kpi ${porComprar.length?'amber':'plain'}"><div class="kpi-label">Repuestos para comprar</div>
+      <div class="kpi-val" style="${masViejo>=7?'color:var(--rojo)':''}">${porComprar.length}</div>
+      <div class="kpi-sub">${porComprar.length?'el más viejo espera hace '+masViejo+' día'+(masViejo===1?'':'s'):'nada pendiente ✓'}</div></div>
+    <div class="kpi plain"><div class="kpi-label">Comprados sin entregar</div><div class="kpi-val">${comprados.length}</div>
+      <div class="kpi-sub">falta llevarlos al taller</div></div>
+    <div class="kpi plain"><div class="kpi-label">Insumos pedidos</div><div class="kpi-val">${((info.items)||[]).length}</div>
+      <div class="kpi-sub">${info.pedidos||0} pedido${info.pedidos===1?'':'s'} de ${info.capataces||0} ${info.capataces===1?'capataz':'capataces'}</div></div>
+    <div class="kpi plain"><div class="kpi-label">Repuestos comprados este mes</div><div class="kpi-val">${money0(gastoMes)}</div>
+      <div class="kpi-sub">según los tickets cargados</div></div>
+  </div>`;
+  const colTaller=!verTaller?'':`<div class="panel">
+    <div class="panel-title" style="margin-bottom:4px">🔧 Repuestos del taller · ${porComprar.length}</div>
+    <div class="sub" style="font-size:12px;margin-bottom:10px">Por unidad, el que más espera primero. Al comprar se cargan proveedor y total del ticket.</div>
+    ${porComprar.map(abaTarjeta).join('')||`<div class="empty" style="height:90px"><div>${abaBusca?'Ningún pedido coincide.':'No hay repuestos esperando compra ✓'}</div></div>`}
+    ${comprados.length?`<div class="panel-title" style="margin:16px 0 4px">🛒 Comprados · falta entregar al taller · ${comprados.length}</div>${comprados.map(abaTarjeta).join('')}`:''}
+  </div>`;
+  const colIns=!verIns?'':`<div class="panel">
+    <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap;margin-bottom:10px">
+      <div><div class="panel-title" style="margin-bottom:4px">📦 Insumos para comprar · ${ins.length}</div>
+        <div class="sub" style="font-size:12px">Lo que los pañoles todavía no tienen, sumado por ítem. Tocá una fila para ver quién lo pidió.</div></div>
+      <div style="display:flex;gap:6px">
+        <button class="btn ghost" style="padding:6px 12px;font-size:12.5px" onclick="abaCopiar()" ${ins.length?'':'disabled'}>📋 Copiar</button>
+        <button class="btn ghost" style="padding:6px 12px;font-size:12.5px" onclick="abaPdf()" ${ins.length?'':'disabled'}>PDF</button>
+      </div></div>
+    ${abaData.insumos_error?`<div class="sub" style="color:var(--rojo)">${abaEsc(abaData.insumos_error)}</div>`:''}
+    ${ins.length?`<div style="border:1px solid var(--linea);border-radius:11px;overflow:hidden"><table class="aba-t">
+      <thead><tr><th>Ítem</th><th>Pañol</th><th class="num">Cantidad pedida</th></tr></thead><tbody>
+      ${ins.map(g=>{
+        const pn=INS_PAN[g.panol]||INS_PAN.logistica, id=g.panol+'|'+g.clave, ab=!!abaAbiertos[id];
+        return `<tr class="fila" onclick="abaAbrir(this.dataset.id)" data-id="${abaEsc(id)}">
+          <td><b>${abaEsc(g.nombre)}</b> <span class="sub">· ${g.pedidos} pedido${g.pedidos===1?'':'s'}</span></td>
+          <td><span class="aba-chip" style="background:${pn.bg};color:${pn.c}">${pn.n}</span></td>
+          <td class="num"><b>${abaCant(g)}</b></td></tr>
+          ${ab?`<tr class="aba-det"><td colspan="3">${g.detalle.map(d=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:2px 0">
+            <span>${abaEsc(d.capataz||'—')}${d.objetivo?' <span class="sub">· '+abaEsc(d.objetivo)+'</span>':''} — ${abaEsc(d.item)}${d.estado==='en_compra'?' <span class="badge b-blue" style="font-size:10px">en compra</span>':''}</span>
+            <span class="mono" style="white-space:nowrap">${abaEsc(d.cantidad||'s/c')} <span class="sub">· ${d.fecha?fechaAR(d.fecha):''}</span></span></div>`).join('')}</td></tr>`:''}`;}).join('')}
+      </tbody></table></div>`
+      :`<div class="empty" style="height:90px"><div>${abaBusca?'Ningún insumo coincide.':'No hay insumos pendientes de compra ✓'}</div></div>`}
+    <div class="sub" style="font-size:11.5px;margin-top:8px">Sale de la lista cuando el pañol lo marca "listo para retirar" o entregado en Insumos.
+      ${puedeVer('insumos')?'<a href="#" onclick="event.preventDefault();go(\'insumos\')" style="color:var(--azul)">Ir a Insumos →</a>':''}</div>
+  </div>`;
+  return kpis+`<div class="aba-dos ${verTaller&&verIns?'':'una'}">${colTaller}${colIns}</div>`;
+}
+function abaAbrir(id){abaAbiertos[id]=!abaAbiertos[id];abaPintarCuerpo();}
+function abaHistorialHtml(){
+  const hechos=(abaData.repuestos||[]).filter(p=>abaGrupo(p)!=='para_comprar').filter(abaCoincide)
+    .sort((a,b)=>new Date(b.comprado_at||b.entregado_at||b.created_at)-new Date(a.comprado_at||a.entregado_at||a.created_at));
+  if(abaFiltro!=='todo'&&abaFiltro!=='taller')return `<div class="panel"><div class="sub">El historial de compras de insumos llega con la próxima entrega (ingreso con foto del remito). Por ahora acá está el de repuestos: elegí "Todo" o "Taller".</div></div>`;
+  const conCosto=hechos.filter(p=>Number(p.nota_precio)>0);
+  const total=conCosto.reduce((a,p)=>a+Number(p.nota_precio),0);
+  // Gasto por unidad: solo con lo que tiene costo cargado.
+  const porUni={};
+  conCosto.forEach(p=>{const u=abaUnidad(p),k=u.tipo+'|'+u.num;const o=porUni[k]||(porUni[k]={tipo:u.tipo,num:u.num,obj:u.obj,n:0,total:0});o.n++;o.total+=Number(p.nota_precio);});
+  const unis=Object.values(porUni).sort((a,b)=>b.total-a.total).slice(0,12);
+  const max=unis.length?unis[0].total:0;
+  return `<div class="aba-kpis">
+    <div class="kpi plain"><div class="kpi-label">Compras registradas</div><div class="kpi-val">${hechos.length}</div><div class="kpi-sub">repuestos comprados o entregados</div></div>
+    <div class="kpi plain"><div class="kpi-label">Gasto con ticket cargado</div><div class="kpi-val">${money0(total)}</div><div class="kpi-sub">${conCosto.length} compra${conCosto.length===1?'':'s'}</div></div>
+    <div class="kpi ${hechos.length-conCosto.length?'amber':'plain'}"><div class="kpi-label">Sin costo cargado</div><div class="kpi-val">${hechos.length-conCosto.length}</div><div class="kpi-sub">se puede cargar desde la tabla</div></div>
+    <div class="kpi plain"><div class="kpi-label">Unidades con gasto</div><div class="kpi-val">${Object.keys(porUni).length}</div><div class="kpi-sub">con al menos un ticket</div></div>
+  </div>
+  ${unis.length?`<div class="panel" style="margin-bottom:16px"><div class="panel-title" style="margin-bottom:8px">Gasto en repuestos por unidad</div>
+    <table class="aba-t"><thead><tr><th>Unidad</th><th>Objetivo</th><th class="num">Compras</th><th style="width:38%">Gasto</th><th class="num">$</th></tr></thead><tbody>
+    ${unis.map(u=>`<tr><td><b>${abaEsc(u.tipo)}</b> <span class="uni-num">${abaEsc(u.num)}</span></td><td class="sub">${abaEsc(u.obj||'—')}</td><td class="num">${u.n}</td>
+      <td><div title="${abaEsc(u.tipo+' '+u.num)}: ${money(u.total)}" style="height:12px;border-radius:0 4px 4px 0;background:var(--brote);width:${max?Math.max(2,Math.round(u.total/max*100)):0}%"></div></td>
+      <td class="num"><b>${money(u.total)}</b></td></tr>`).join('')}</tbody></table>
+    <div class="sub" style="font-size:11.5px;margin-top:6px">Solo cuenta las compras con ticket cargado. Las anteriores al cambio no tienen costo.</div></div>`:''}
+  <div class="panel"><div class="panel-title" style="margin-bottom:8px">Compras de repuestos</div>
+  ${hechos.length?`<div style="overflow-x:auto"><table class="aba-t"><thead><tr><th>Comprado</th><th>Unidad</th><th>Repuestos</th><th>Proveedor</th><th class="num">Costo</th><th>Estado</th></tr></thead><tbody>
+    ${hechos.map(p=>{const u=abaUnidad(p);return `<tr>
+      <td class="mono" style="white-space:nowrap">${p.comprado_at?fechaAR(p.comprado_at):p.entregado_at?fechaAR(p.entregado_at):'—'}</td>
+      <td><b>${abaEsc(u.tipo)}</b> <span class="uni-num">${abaEsc(u.num)}</span><div class="sub" style="font-size:11.5px">${abaEsc(u.obj)}</div></td>
+      <td>${(p.items||[]).map(x=>'x'+abaEsc(x.cantidad||1)+' '+abaEsc(x.descripcion)).join(' · ')}</td>
+      <td>${p.nota_proveedor?abaEsc(p.nota_proveedor):'<span style="color:var(--rojo)">falta</span>'}</td>
+      <td class="num">${Number(p.nota_precio)>0?`<b>${money(p.nota_precio)}</b> <a href="#" onclick="event.preventDefault();abaComprar('${p.id}')" class="sub" title="Corregir proveedor o total">✎</a>`:`<a href="#" onclick="event.preventDefault();abaComprar('${p.id}')" style="color:var(--azul)">cargar costo</a>`}</td>
+      <td>${p.estado==='entregado'?`<span class="badge b-green">entregado${p.entregado_at?' · '+fechaAR(p.entregado_at):''}</span>`:`<span class="badge b-blue">comprado</span>`}</td></tr>`;}).join('')}
+    </tbody></table></div>`:`<div class="empty" style="height:90px"><div>${abaBusca?'Ninguna compra coincide.':'Todavía no hay compras registradas.'}</div></div>`}
+  </div>`;
+}
+/* Marcar comprado. Proveedor y total son obligatorios: sin eso no hay forma
+   de saber cuánto se gasta por unidad (de 105 ítems comprados en 90 días,
+   ninguno tenía precio). Sirve también para corregir uno ya comprado. */
+function abaComprar(id){
+  const p=(abaData.repuestos||[]).find(x=>String(x.id)===String(id));if(!p)return;
+  const u=abaUnidad(p), its=p.items||[], correccion=abaGrupo(p)!=='para_comprar';
+  const faltan=its.map((x,ix)=>({x,ix})).filter(o=>!o.x.comprado);
+  const bg=document.createElement('div');bg.className='modal-bg abierto';bg.style.zIndex=210;
+  bg.innerHTML=`<div class="modal" style="max-width:460px">
+    <div class="modal-tit">${correccion?'✎ Costo de la compra':'🛒 Marcar comprado'} · ${abaEsc(u.tipo)} ${abaEsc(u.num)}</div>
+    <div class="sub" style="margin:4px 0 12px;font-size:12px">${correccion?'Corregí el proveedor o el total de esta compra.':'Cargá dónde se compró y el total del ticket. Con eso queda el gasto de esta unidad.'}</div>
+    <div class="mm-field"><label>Proveedor *</label><input id="ac-prov" list="ac-prov-list" value="${abaEsc(correccion?(p.nota_proveedor||''):'')}" style="width:100%" autocomplete="off" placeholder="dónde se compró">
+      <datalist id="ac-prov-list">${(abaData.proveedores||[]).map(x=>`<option value="${abaEsc(x)}">`).join('')}</datalist></div>
+    <div class="mm-field"><label>Total del ticket, con IVA *</label><input id="ac-total" type="text" inputmode="decimal" value="${correccion&&p.nota_precio!=null?String(p.nota_precio).replace('.',','):''}" style="width:100%" placeholder="ej: 48.500,00"></div>
+    ${!correccion&&faltan.length>1?`<div class="mm-field"><label>¿Qué se compró con este ticket?</label>
+      ${faltan.map(o=>`<label style="display:flex;gap:8px;align-items:center;font-size:13px;padding:3px 0;cursor:pointer;text-transform:none;letter-spacing:0;font-weight:400;color:var(--tinta)">
+        <input type="checkbox" class="ac-it" value="${o.ix}" checked style="accent-color:var(--brote)"> x${abaEsc(o.x.cantidad||1)} ${abaEsc(o.x.descripcion)}</label>`).join('')}
+      <div class="sub" style="font-size:11.5px">Destildá lo que faltó: queda pendiente y el próximo ticket se suma.</div></div>`:''}
+    <div id="ac-err" style="color:var(--rojo);font-size:12.5px;min-height:18px"></div>
+    <div class="modal-acciones">
+      <button class="btn-salir" id="ac-cancel">Cancelar</button>
+      <button class="btn" id="ac-ok">${correccion?'Guardar':'✓ Comprado'}</button>
+    </div></div>`;
+  document.body.appendChild(bg);
+  setTimeout(()=>{const el=bg.querySelector('#ac-prov');if(el)el.focus();},50);
+  bg.querySelector('#ac-cancel').onclick=()=>bg.remove();
+  bg.querySelector('#ac-ok').onclick=async()=>{
+    const err=m=>{bg.querySelector('#ac-err').textContent=m;};
+    const proveedor=(bg.querySelector('#ac-prov').value||'').trim(), total=(bg.querySelector('#ac-total').value||'').trim();
+    if(!proveedor){err('Falta el proveedor.');return;}
+    if(!total||!/\d/.test(total)){err('Falta el total del ticket.');return;}
+    const cajas=[...bg.querySelectorAll('.ac-it')];
+    const indices=cajas.length?cajas.filter(c=>c.checked).map(c=>Number(c.value)):undefined;
+    if(cajas.length&&!indices.length){err('Marcá al menos un repuesto.');return;}
+    const btn=bg.querySelector('#ac-ok');btn.disabled=true;btn.textContent='Guardando…';
+    try{
+      const r=await api('/api/abastecimiento/repuestos/'+id+'/comprado',{method:'POST',body:JSON.stringify({proveedor,total,indices})});
+      abaReemplazar(r.pedido);bg.remove();
+      toast(r.correccion?'Costo guardado ✓':r.completo?'Comprado ✓ — falta entregarlo al taller':'Guardado ✓ — quedan '+r.faltan+' repuesto'+(r.faltan===1?'':'s')+' por comprar');
+      abaPintar();
+    }catch(e){err(e.message||'No pude guardar.');btn.disabled=false;btn.textContent=correccion?'Guardar':'✓ Comprado';}
+  };
+}
+function abaReemplazar(ped){
+  if(!ped||!abaData)return;
+  const ix=(abaData.repuestos||[]).findIndex(x=>String(x.id)===String(ped.id));
+  if(ix>=0)abaData.repuestos[ix]=ped;
+  if(ped.nota_proveedor)abaData.proveedores=[...new Set([...(abaData.proveedores||[]),...String(ped.nota_proveedor).split(' · ')])].sort((a,b)=>a.localeCompare(b));
+}
+async function abaEntregar(id){
+  const p=(abaData.repuestos||[]).find(x=>String(x.id)===String(id));if(!p)return;
+  const u=abaUnidad(p);
+  if(!await uiConfirm('Los repuestos de '+u.tipo+' '+u.num+' quedan entregados al taller.',{titulo:'¿Entregar al taller?',ok:'📦 Entregar'}))return;
+  try{
+    const r=await api('/api/abastecimiento/repuestos/'+id+'/entregado',{method:'POST',body:'{}'});
+    abaReemplazar(r.pedido);toast('Entregado al taller ✓');abaPintar();
+  }catch(e){toast(e.message||'No pude marcarlo entregado','error');}
+}
+async function abaEliminar(id){
+  const p=(abaData.repuestos||[]).find(x=>String(x.id)===String(id));if(!p)return;
+  const u=abaUnidad(p);
+  if(!await uiConfirm('Se borra el pedido de repuestos de '+u.tipo+' '+u.num+' ('+(p.items||[]).length+' ítem'+((p.items||[]).length===1?'':'s')+'). Usalo solo si se cargó por error o está duplicado.',{titulo:'¿Eliminar el pedido?',ok:'Eliminar',danger:true}))return;
+  try{
+    await api('/api/abastecimiento/repuestos/'+id,{method:'DELETE'});
+    abaData.repuestos=(abaData.repuestos||[]).filter(x=>String(x.id)!==String(id));
+    toast('Pedido eliminado');abaPintar();
+  }catch(e){toast(e.message||'No pude eliminarlo','error');}
+}
+function abaFoto(id){
+  // La foto del pedido se sirve por Compras; quien no tenga ese módulo recibe
+  // el aviso de permisos en vez de un enlace roto.
+  api('/api/compras/repuestos/'+id+'/archivo?tipo=foto').then(d=>{if(d&&d.url)window.open(d.url,'_blank');})
+    .catch(e=>toast(e.message||'No pude abrir la foto','error'));
+}
+function abaListaTexto(){
+  const ins=abaInsumosFiltrados();
+  const orden=['logistica','rrhh','hys','sin'];
+  return orden.filter(k=>ins.some(g=>g.panol===k)).map(k=>
+    (INS_PAN[k]||{n:k}).n.toUpperCase()+'\n'+ins.filter(g=>g.panol===k).map(g=>
+      '• '+g.nombre+(g.total?' — '+String(g.total).replace('.',',')+(g.unidad?' '+g.unidad:''):'')+(g.sin_cantidad?(g.total?' (+'+g.sin_cantidad+' sin cantidad)':' — sin cantidad'):'')+' · '+g.pedidos+' pedido'+(g.pedidos===1?'':'s')).join('\n')).join('\n\n');
+}
+function abaCopiar(){
+  const t=abaListaTexto();if(!t)return;
+  navigator.clipboard.writeText('INSUMOS PARA COMPRAR · '+fechaAR(new Date().toISOString())+'\n\n'+t)
+    .then(()=>toast('Lista copiada — pegala en WhatsApp o donde quieras'))
+    .catch(()=>toast('No pude copiar','error'));
+}
+function abaPdf(){
+  const ins=abaInsumosFiltrados();if(!ins.length)return;
+  const w=window.open('','_blank');
+  if(!w){alert('El navegador bloqueó la ventana del PDF. Permití las ventanas emergentes para el panel.');return;}
+  const e=abaEsc, orden=['logistica','rrhh','hys','sin'];
+  w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Insumos para comprar · ${fechaAR(new Date().toISOString())}</title><style>
+    body{font:12px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1E2A22;margin:26px}
+    h1{font-size:18px;margin:0}.s{color:#6b766e;font-size:11.5px}.cab{border-bottom:2px solid #159B51;padding-bottom:8px}
+    h2{font-size:13px;margin:16px 0 4px}table{width:100%;border-collapse:collapse}
+    th{text-align:left;font-size:9.5px;letter-spacing:.06em;text-transform:uppercase;color:#6b766e;border-bottom:1px solid #8A958D;padding:4px 5px}
+    td{padding:4px 5px;border-bottom:1px solid #e6eae6;vertical-align:top}.n{white-space:nowrap;text-align:right}.c{width:26px}
+    .q{color:#6b766e;font-size:10.5px}</style></head><body>
+    <div class="cab"><h1>Insumos para comprar</h1><div class="s">EcoService · ${fechaAR(new Date().toISOString())} · ${ins.length} ítems</div></div>
+    ${orden.filter(k=>ins.some(g=>g.panol===k)).map(k=>`<h2>${e((INS_PAN[k]||{n:k}).n)}</h2><table>
+      <tr><th class="c">✓</th><th>Ítem</th><th>Quién lo pidió</th><th class="n">Cantidad</th></tr>
+      ${ins.filter(g=>g.panol===k).map(g=>`<tr><td class="c">☐</td><td><b>${e(g.nombre)}</b></td>
+        <td class="q">${g.detalle.map(d=>e((d.capataz||'—')+(d.objetivo?' ('+d.objetivo+')':'')+(d.cantidad?': '+d.cantidad:''))).join(' · ')}</td>
+        <td class="n"><b>${g.total?e(String(g.total).replace('.',','))+(g.unidad?' '+e(g.unidad):''):'—'}</b>${g.sin_cantidad?' <span class="q">+'+g.sin_cantidad+' s/c</span>':''}</td></tr>`).join('')}</table>`).join('')}
+    </body></html>`);
+  w.document.close();
+  setTimeout(()=>{try{w.focus();w.print();}catch(e){}},400);
+}
+
 /* ===== Combustible ===== */
 let filtroComb='';
 let combTab='cargas';           // 'cargas' | 'analisis' | 'informe'
@@ -9696,7 +10027,7 @@ async function movRecibir(unidadId){
   }catch(e){alert(e.message||'No pude marcar la llegada');}
 }
  
-const MODS_PANEL=[['dashboard','Dashboard'],['costos','Cost Intelligence'],['insumos','Insumos'],['combustible','Combustible'],['compras','Compras'],['reparaciones','Reparaciones'],['stock','Stock'],['movimientos','Movimientos'],['maestros','Maestros'],['administracion','Administración']];
+const MODS_PANEL=[['dashboard','Dashboard'],['costos','Cost Intelligence'],['insumos','Insumos'],['combustible','Combustible'],['compras','Compras'],['abastecimiento','Abastecimiento'],['reparaciones','Reparaciones'],['stock','Stock'],['movimientos','Movimientos'],['maestros','Maestros'],['administracion','Administración']];
 let uPanelData=[], uPanelEdit=null;   // null=lista · {}=nuevo · {id,...}=edición
 async function vUsuariosPanel(view,tabs){
   view.innerHTML=`
@@ -10509,7 +10840,6 @@ function tabsCompras(){return `<div class="toggle-imp" style="margin-bottom:16px
   <button class="${comprasTab==='resumen'?'on':''}" onclick="comprasTab='resumen';go('compras')">Resumen</button>
   <button class="${comprasTab==='cuenta'?'on':''}" onclick="comprasTab='cuenta';go('compras')">Estado de cuenta</button>
   <button class="${comprasTab==='consumos'?'on':''}" onclick="comprasTab='consumos';go('compras')">Consumos</button>
-  <button class="${comprasTab==='repuestos'?'on':''}" onclick="comprasTab='repuestos';go('compras')">Repuestos</button>
   <button class="${comprasTab==='ordenes'?'on':''}" onclick="comprasTab='ordenes';go('compras')">Órdenes</button>
   <button class="${comprasTab==='indicadores'?'on':''}" onclick="comprasTab='indicadores';go('compras')">Indicadores</button>
 </div>`;}
@@ -12103,7 +12433,8 @@ async function vCompras(view){
   if(comprasMode==='detalle'){vComprasDetalle(view);return;}
   if(comprasTab==='cuenta'){vComprasCuenta(view);return;}
   if(comprasTab==='consumos'){vComprasConsumos(view);return;}
-  if(comprasTab==='repuestos'){vComprasRepuestos(view);return;}
+  // 13-dic: Repuestos se mudó al módulo Abastecimiento.
+  if(comprasTab==='repuestos'){comprasTab='resumen';}
   if(comprasTab==='ordenes'){vComprasOrdenes(view);return;}
   if(comprasTab==='indicadores'){vComprasInd(view);return;}
   // Pestañas retiradas — caen al resumen (las funciones quedan en el código)
