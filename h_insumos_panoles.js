@@ -145,7 +145,7 @@ async function call(metodo, ruta, { body, query, params } = {}) {
   eq('Logística entrega con un faltante', r.j.ok, true);
   eq('cantidad entregada real', db.pedidos_insumos_items.find(i => i.id === 'i1').cantidad_entregada, '40');
   eq('el faltante queda marcado', db.pedidos_insumos_items.find(i => i.id === 'i2').entregado, false);
-  eq('el aviso dice lo que faltó', /No disponible por ahora/.test(avisos[avisos.length - 1].m) && /nafta/.test(avisos[avisos.length - 1].m), true);
+  eq('el aviso dice lo que no se entrega', /No se entrega/.test(avisos[avisos.length - 1].m) && /nafta/.test(avisos[avisos.length - 1].m), true);
   r = await call('post', '/api/insumos/:id/panol', { params: { id: 'P1' }, body: { panol: 'rrhh', estado: 'entregado' } });
   eq('con un ítem sin clasificar el pedido NO se cierra', [r.j.completo, db.pedidos_insumos.find(p => p.id === 'P1').estado], [false, 'pendiente']);
 
@@ -191,7 +191,7 @@ async function call(metodo, ruta, { body, query, params } = {}) {
   eq('informe: no trae RRHH si no se pidió', r.j.filas.some(f => f.panol === 'rrhh'), false);
   eq('informe: la demora se calcula en días', r.j.filas.find(f => f.insumo === 'bolsas').demora, 6);
   r = await call('get', '/api/insumos/exportar', { query: { desde: hoy, hasta: hoy, panoles: 'logistica', incluir: 'faltantes' } });
-  eq('informe: solo faltantes', r.j.filas.map(f => [f.insumo, f.estado]), [['nafta', 'Faltó']]);
+  eq('informe: solo faltantes', r.j.filas.map(f => [f.insumo, f.estado]), [['nafta', 'No se entrega']]);
   r = await call('get', '/api/insumos/exportar', { query: { panoles: 'logistica,rrhh,hys', incluir: 'todo', formato: 'xlsx' } });
   eq('Excel: sale un .xlsx válido (zip)', [r.b.slice(0, 2).toString(), /spreadsheetml/.test(r.h['Content-Type'])], ['PK', true]);
 
@@ -221,6 +221,38 @@ async function call(metodo, ruta, { body, query, params } = {}) {
   const nuevo = db.pedidos_insumos[db.pedidos_insumos.length - 1];
   eq('al confirmar, el pedido se guarda con sus 2 fotos', [db.pedidos_insumos.length - antes, (nuevo.fotos || []).length, nuevo.fotos[1].nota], [1, 2, 'el pico']);
   Date.prototype.getDay = origDate;
+
+  // ── 9 · Entrega parcial con motivo (14-dic) ──
+  db.pedidos_insumos.push({ id: 'P9', estado: 'pendiente', capataz_id: 9, objetivo_id: 1, panoles: {}, created_at: new Date().toISOString() });
+  [['j1', 'lentes para Fernández Luciano', '1'], ['j2', 'borcegos para Fernández Luciano', '1'], ['j3', 'guantes', '2 pares']]
+    .forEach(([id, item, cantidad]) => db.pedidos_insumos_items.push({ id, pedido_id: 'P9', item, cantidad, entregado: true }));
+  const P9 = async () => (await call('get', '/api/insumos')).j.find(p => p.id === 'P9');
+  eq('los tres van a RRHH', (await P9()).pedidos_insumos_items.map(i => i.panol_ef), ['rrhh', 'rrhh', 'rrhh']);
+  r = await call('post', '/api/insumos/:id/panol', { params: { id: 'P9' }, body: { panol: 'rrhh', estado: 'entregado', items: [
+    { id: 'j1', accion: 'entrega' }, { id: 'j2', accion: 'no', motivo: '' }, { id: 'j3', accion: 'pendiente' }] } });
+  eq('"no se entrega" sin motivo → rechaza', [r.c, /borcegos/.test(r.j.error), db.pedidos_insumos_items.find(i => i.id === 'j1').cantidad_entregada], [400, true, undefined]);
+  r = await call('post', '/api/insumos/:id/panol', { params: { id: 'P9' }, body: { panol: 'rrhh', estado: 'entregado', items: [
+    { id: 'j1', accion: 'pendiente' }, { id: 'j2', accion: 'pendiente' }, { id: 'j3', accion: 'pendiente' }] } });
+  eq('todo pendiente → rechaza', r.c, 422);
+  const nAv9 = avisos.length;
+  r = await call('post', '/api/insumos/:id/panol', { params: { id: 'P9' }, body: { panol: 'rrhh', estado: 'entregado', items: [
+    { id: 'j1', accion: 'entrega', cantidad: '1' }, { id: 'j2', accion: 'no', motivo: 'Ya se le entregó: el 02/10' }, { id: 'j3', accion: 'pendiente' }] } });
+  eq('entrega parcial ok, no completa', [r.c, r.j.completo, avisos.length - nAv9], [200, false, 1]);
+  const m9 = avisos[avisos.length - 1].m;
+  eq('el aviso dice entrega parcial, el motivo y lo pendiente', [/RRHH: entrega parcial/.test(m9), /lentes/.test(m9), /No se entrega:[\s\S]*borcegos[\s\S]*Ya se le entregó: el 02\/10/.test(m9), /Queda pendiente:[\s\S]*guantes/.test(m9)], [true, true, true, true]);
+  let p9 = await P9();
+  eq('estado de cada ítem y motivo guardado', p9.pedidos_insumos_items.map(i => [i.entregado_ef, i.motivo_ef]), [[true, null], [false, 'Ya se le entregó: el 02/10'], [null, null]]);
+  eq('RRHH sigue abierto por lo pendiente', [p9.pan.rrhh.estado, !!p9.pan.rrhh.reabierto, p9.estado], ['pendiente', true, 'pendiente']);
+  r = await call('post', '/api/insumos/:id/panol', { params: { id: 'P9' }, body: { panol: 'rrhh', estado: 'entregado', items: [{ id: 'j3', accion: 'entrega' }] } });
+  p9 = await P9();
+  eq('al entregar lo pendiente se cierra el pedido y el motivo queda', [r.j.completo, p9.estado, p9.pedidos_insumos_items.map(i => i.entregado_ef), p9.pedidos_insumos_items[1].motivo_ef, /entregado\*/.test(avisos[avisos.length - 1].m)],
+    [true, 'entregado', [true, false, true], 'Ya se le entregó: el 02/10', true]);
+  r = await call('get', '/api/insumos/exportar', { query: { desde: '2000-01-01', hasta: '2100-01-01', panoles: 'rrhh', incluir: 'faltantes' } });
+  eq('el informe trae el motivo', r.j.filas.filter(f => f.insumo.startsWith('borcegos')).map(f => [f.estado, f.motivo]), [['No se entrega', 'Ya se le entregó: el 02/10']]);
+  db.pedidos_insumos.push({ id: 'P10', estado: 'pendiente', capataz_id: 9, objetivo_id: 1, panoles: {}, created_at: new Date().toISOString() });
+  db.pedidos_insumos_items.push({ id: 'k1', pedido_id: 'P10', item: 'botines', cantidad: '1', entregado: true });
+  r = await call('post', '/api/insumos/:id/panol', { params: { id: 'P10' }, body: { panol: 'rrhh', estado: 'entregado', items: [{ id: 'k1', accion: 'no', motivo: 'No le corresponde según planilla' }] } });
+  eq('todo "no se entrega" con motivo cierra el pedido', [r.c, r.j.completo, /RRHH: no se entrega/.test(avisos[avisos.length - 1].m), /No le corresponde/.test(avisos[avisos.length - 1].m)], [200, true, true, true]);
 
   console.log = logOrig;
   console.log(`\n${ok} ok · ${mal} mal`); process.exit(mal ? 1 : 0);
