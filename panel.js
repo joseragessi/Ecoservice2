@@ -1,4 +1,4 @@
-const PANEL_BUILD = '2026-12-13d · abastecimiento: insumos por objetivo';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
+const PANEL_BUILD = '2026-12-14 · insumos: sin botón de cancelar pedido';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
  
 // ── AUTO-ACTUALIZACIÓN (10-ago) ──────────────────────────────────────────────
 // Antes de esto, cada subida al repo obligaba a hacer Ctrl+Shift+R en cada
@@ -1711,7 +1711,7 @@ function selInsumo(ix){
     ${franjaSin}
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 20px;border-top:1px solid var(--linea);background:var(--papel);border-radius:0 0 16px 16px;flex-wrap:wrap">
       <span class="sub" style="font-size:11.5px">${abierto?(reales.length>1?'El pedido queda completo cuando todos los pañoles entregan lo suyo. ':'')+'Tocá un paso de la barra para cambiar el estado.':'Pedido cerrado.'}</span>
-      ${abierto&&!algoEntregado&&p.estado!=='cancelado'?`<button style="${xb};color:var(--rojo);border-color:var(--rojo-soft)" onclick="insCancelar('${p.id}')">Cancelar pedido</button>`:''}</div>
+      ${''/* 14-dic: se sacó el botón "Cancelar pedido" (se malinterpretaba como "cerrar la ventana"). insCancelar queda por si hace falta volver a ponerlo. */}</div>
   </div>`;
   if(nf)insCargarFotos(p);
 }
