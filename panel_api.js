@@ -1447,6 +1447,7 @@ function filasInforme(pedidos, f) {
       if (f.panoles.length && !f.panoles.includes(k)) return;
       const g = p.pan[k] || {};
       const falto = i.entregado_ef === false;
+      const motivo = i.motivo_ef || '';
       const entregado = i.entregado_ef === true;
       const fEnt = (entregado || falto) ? dia(g.entregado_at || p.entregado_at) : null;
       const fPed = dia(p.created_at);
@@ -1458,7 +1459,7 @@ function filasInforme(pedidos, f) {
       if (f.hasta && (!ref || ref > f.hasta)) return;
       filas.push({
         panol: k, panol_nombre: PAN.NOMBRE_PANOL[k] || k,
-        estado: falto ? 'Faltó' : entregado ? 'Entregado' : (PAN.NOMBRE_ESTADO[g.estado] || 'Pendiente'),
+        estado: falto ? 'No se entrega' : entregado ? 'Entregado' : (PAN.NOMBRE_ESTADO[g.estado] || 'Pendiente'), motivo,
         entregado: fEnt, pedido: fPed,
         demora: (fEnt && fPed) ? Math.max(0, Math.round((new Date(fEnt) - new Date(fPed)) / 86400000)) : null,
         objetivo, capataz, insumo: i.item,
@@ -1488,14 +1489,14 @@ router.get('/api/insumos/exportar', auth, async (req, res) => {
     if (req.query.formato !== 'xlsx') return res.json({ filtros: f, filas });
 
     const ar = d => d ? d.split('-').reverse().join('/') : '';
-    const detalle = [['Pañol', 'Estado', 'Entregado', 'Objetivo', 'Capataz', 'Insumo', 'Cantidad', 'Pedido', 'Demora (días)', 'Fecha estimada', 'Entregó']]
-      .concat(filas.map(r => [r.panol_nombre, r.estado, ar(r.entregado), r.objetivo, r.capataz, r.insumo, r.cantidad, ar(r.pedido), r.demora, ar(r.fecha_estimada), r.entrego]));
+    const detalle = [['Pañol', 'Estado', 'Entregado', 'Objetivo', 'Capataz', 'Insumo', 'Cantidad', 'Pedido', 'Demora (días)', 'Fecha estimada', 'Entregó', 'Motivo (no se entrega)']]
+      .concat(filas.map(r => [r.panol_nombre, r.estado, ar(r.entregado), r.objetivo, r.capataz, r.insumo, r.cantidad, ar(r.pedido), r.demora, ar(r.fecha_estimada), r.entrego, r.motivo || '']));
     const tot = {};
     filas.forEach(r => { const k = r.panol_nombre + '|' + PAN.normPanol(r.insumo); const o = tot[k] || (tot[k] = { p: r.panol_nombre, i: r.insumo, n: 0, obj: new Set() }); o.n++; o.obj.add(r.objetivo); });
     const totales = [['Pañol', 'Insumo', 'Veces', 'Objetivos']]
       .concat(Object.values(tot).sort((a, b) => a.p.localeCompare(b.p) || b.n - a.n).map(o => [o.p, o.i, o.n, [...o.obj].join(', ')]));
     const buf = xlsx([
-      { nombre: 'Detalle', filas: detalle, anchos: [12, 12, 12, 30, 22, 38, 12, 12, 14, 14, 14] },
+      { nombre: 'Detalle', filas: detalle, anchos: [12, 14, 12, 30, 22, 38, 12, 12, 14, 14, 14, 44] },
       { nombre: 'Totales por insumo', filas: totales, anchos: [12, 38, 8, 60] },
     ]);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -1545,20 +1546,34 @@ router.post('/api/insumos/:id/panol', auth, async (req, res) => {
       if (cambiaEstado || an.pan[k].reabierto) { g.estado = b.estado; g.estado_desde = ahora; g.por = req.usuario || 'panel'; }
     }
 
-    let faltantes = [], entregados = mios;
+    let faltantes = [], entregados = mios, pendientes = [];
     if (cambiaEstado && b.estado === 'entregado') {
       g.entregado_at = ahora;
       const marcas = {};
       (Array.isArray(b.items) ? b.items : []).forEach(x => { marcas[String(x.id)] = x; });
       entregados = [];
-      const cambios = mios.map(i => {
+      // 14-dic: cada ítem se ENTREGA, QUEDA PENDIENTE (falta ahora, se entrega
+      // después: no se toca y el pañol se reabre con ese ítem) o NO SE ENTREGA
+      // (con motivo obligatorio: "ya se le entregó", "no le corresponde"…).
+      // Sin `accion` se respeta lo de antes: entregado:false = no se entrega.
+      const motivos = { ...(g.motivos || {}) };
+      const cambios = [];
+      for (const i of mios) {
         const m = marcas[String(i.id)] || {};
-        const ent = m.entregado !== false;
+        const accion = ['entrega', 'pendiente', 'no'].includes(m.accion) ? m.accion : (m.entregado === false ? 'no' : 'entrega');
         const cant = m.cantidad !== undefined ? (String(m.cantidad || '').trim() || null) : (i.cantidad || null);
-        (ent ? entregados : faltantes).push({ ...i, cantidad: cant });
-        return { id: i.id, ent, cant };
-      });
-      if (!entregados.length) return res.status(422).json({ error: 'No tildaste ningún ítem. Si no se entrega nada, dejalo pendiente.' });
+        if (accion === 'pendiente') { pendientes.push(i); continue; }
+        const motivo = String(m.motivo || '').trim().slice(0, 300);
+        if (accion === 'no' && m.accion === 'no' && !motivo) return res.status(400).json({ error: `Poné por qué no se entrega "${i.item}"` });
+        if (accion === 'no') { if (motivo) motivos[String(i.id)] = motivo; else delete motivos[String(i.id)]; faltantes.push({ ...i, cantidad: cant, motivo }); }
+        else { delete motivos[String(i.id)]; entregados.push({ ...i, cantidad: cant }); }
+        cambios.push({ id: i.id, ent: accion === 'entrega', cant });
+      }
+      if (!cambios.length) return res.status(422).json({ error: 'Todo quedó pendiente: no hay nada para entregar todavía.' });
+      // Formato viejo (sin `accion`): como antes, sin nada entregado no se cierra.
+      // Con el nuevo, cerrar todo como "no se entrega" vale: lleva motivo.
+      if (!entregados.length && !Object.values(marcas).some(x => x && x.accion)) return res.status(422).json({ error: 'No tildaste ningún ítem. Si no se entrega nada, dejalo pendiente.' });
+      if (Object.keys(motivos).length) g.motivos = motivos; else delete g.motivos;
       for (const c of cambios) {
         await supabase.from('pedidos_insumos_items')
           .update({ entregado: c.ent, cantidad: c.cant, cantidad_entregada: c.ent ? c.cant : null }).eq('id', c.id);
@@ -1590,12 +1605,13 @@ router.post('/api/insumos/:id/panol', auth, async (req, res) => {
     const tel = p.capataces && p.capataces.telefono;
     if (cambiaEstado && tel && (b.estado === 'listo' || b.estado === 'entregado')) {
       const obj = p.objetivos ? p.objetivos.nombre : (p.objetivo_texto || '—');
-      const lista = entregados.map(i => `• ${i.item}${i.cantidad ? ' — ' + i.cantidad : ''}`).join('\n');
-      const falta = faltantes.length ? `\n⚠️ *No disponible por ahora:*\n${faltantes.map(i => `• ${i.item}`).join('\n')}\n` : '';
+      const lista = entregados.length ? entregados.map(i => `• ${i.item}${i.cantidad ? ' — ' + i.cantidad : ''}`).join('\n') : '_No se entrega nada de este pañol._';
+      const falta = (faltantes.length ? `\n❌ *No se entrega:*\n${faltantes.map(i => `• ${i.item}${i.motivo ? ' — _' + i.motivo + '_' : ''}`).join('\n')}\n` : '') +
+        (pendientes.length ? `\n⏳ *Queda pendiente:*\n${pendientes.map(i => `• ${i.item}`).join('\n')}\nTe avisamos cuando esté.\n` : '');
       const nom = PAN.NOMBRE_PANOL[k];
       notificado = await notificarCapataz(tel, b.estado === 'listo'
         ? `📦 *${nom}: listo para retirar*\n\n📍 Objetivo: ${obj}\n\n${lista}\n\nPasá a retirarlo por el pañol de ${nom}. ✅\n\n_EcoService · ${nom}_`
-        : `✅ *${nom}: entregado*\n\n📍 Objetivo: ${obj}\n\n${lista}\n${falta}` +
+        : `${entregados.length ? '✅' : '❌'} *${nom}: ${entregados.length ? (faltantes.length || pendientes.length ? 'entrega parcial' : 'entregado') : 'no se entrega'}*\n\n📍 Objetivo: ${obj}\n\n${lista}\n${falta}` +
           (completo ? `\nCon esto tu pedido quedó completo.` : `\nEl resto del pedido sigue en curso.`) + `\n\n_EcoService · ${nom}_`);
     }
     console.log(`[insumos] pedido ${p.id} · ${k} → ${b.estado || 'fecha ' + (g.fecha_estimada || '—')} por ${req.usuario}${completo ? ' (pedido completo)' : ''}`);
