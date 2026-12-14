@@ -119,6 +119,8 @@ function anotarPedido(p, reglas, hoy) {
       if (i.panol_ef !== k) return;
       const cubierto = p.estado === 'entregado' || (g.estado === 'entregado' && (!ids || ids.includes(String(i.id))));
       i.entregado_ef = cubierto ? (i.entregado === false ? false : true) : null;
+      // Por qué no se entregó (14-dic): se guarda en panoles[k].motivos
+      i.motivo_ef = i.entregado_ef === false ? ((g.motivos && g.motivos[String(i.id)]) || null) : null;
     });
     pan[k].estado = est;
     pan[k].fecha_estimada = g.fecha_estimada || null;
