@@ -1,4 +1,4 @@
-const PANEL_BUILD = '2026-12-14 · insumos: sin botón de cancelar pedido';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
+const PANEL_BUILD = '2026-12-14b · insumos: entrega parcial con motivo';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
  
 // ── AUTO-ACTUALIZACIÓN (10-ago) ──────────────────────────────────────────────
 // Antes de esto, cada subida al repo obligaba a hacer Ctrl+Shift+R en cada
@@ -1662,7 +1662,7 @@ function selInsumo(ix){
         <option value="">mover…</option>${['logistica','rrhh','hys'].filter(x=>x!==k).map(x=>`<option value="${x}|1">→ ${INS_PAN[x].n} (siempre)</option><option value="${x}|0">→ ${INS_PAN[x].n} (solo este pedido)</option>`).join('')}</select>`;
     const fl='display:flex;justify-content:space-between;gap:8px;align-items:center;padding:4px 0;font-size:12.5px;border-bottom:1px dashed var(--linea)';
     const filas=items.map(i=>{
-      if(i.entregado_ef===false)return `<div style="${fl};color:var(--diesel)"><span>✕ ${escStk(i.item)} <span style="font-size:11px">(faltó)</span></span><b>${escStk(i.cantidad||'')}</b></div>`;
+      if(i.entregado_ef===false)return `<div style="${fl};color:var(--rojo)"><span>✕ <s>${escStk(i.item)}</s> <span style="font-size:11px">(no se entrega)</span>${i.motivo_ef?`<div class="sub" style="font-size:11.5px;color:var(--tinta-2)">${escStk(i.motivo_ef)}</div>`:''}</span><b>${escStk(i.cantidad||'')}</b></div>`;
       if(i.entregado_ef===true)return `<div style="${fl}"><span><span style="color:var(--brote-2)">✓</span> ${escStk(i.item)}</span><b>${escStk(i.cantidad_entregada||i.cantidad||'')}</b></div>`;
       return `<div style="${fl}"><span>${escStk(i.item)}</span><span style="display:flex;gap:6px;align-items:center;white-space:nowrap"><span class="sub">${escStk(i.cantidad||'')}</span>${mover(i)}</span></div>`;}).join('');
     const paso=INS_PASOS.indexOf(g.estado);
@@ -1787,42 +1787,79 @@ async function insCancelar(id){
 }
 // Entrega de UN pañol: se entrega lo tildado, con cantidades editables.
 let insEnt=null;
+/* Entrega de un pañol (14-dic): cada ítem se ENTREGA, QUEDA PENDIENTE (falta
+   ahora, se entrega después: el pañol sigue abierto con ese ítem) o NO SE
+   ENTREGA, con motivo obligatorio. Al capataz le llega todo por WhatsApp. */
+const INS_MOTIVOS=['Ya se le entregó','No le corresponde según planilla','Otro'];
 function insEntregar(id,k){
   const p=insRaw.find(x=>x.id===id);if(!p)return;
   const todos=p.pedidos_insumos_items.filter(i=>i.panol_ef===k), falta=todos.filter(i=>i.entregado_ef==null);
   const items=falta.length?falta:todos;   // lo ya entregado en una entrega anterior no se repite
-  insEnt={id,k,items};
+  insEnt={id,k,items:items.map(i=>({id:i.id,item:i.item,cantidad:i.cantidad||'',accion:'entrega',chip:'',motivo:''}))};
   document.getElementById('mm-titulo').textContent='Entregar '+INS_PAN[k].n+' · '+insObj(p);
-  document.getElementById('mm-campos').innerHTML=`
-    <div class="sub" style="margin-bottom:10px">Destildá lo que no tenés y ajustá cantidades. Al capataz le llega el detalle de lo que se entrega.</div>
-    ${items.map((i,n)=>`
-      <div style="display:flex;align-items:center;gap:9px;padding:7px 0;border-bottom:1px solid var(--linea)">
-        <input type="checkbox" id="ent-ck-${n}" checked style="accent-color:var(--brote)">
-        <span style="flex:1;font-size:13px;font-weight:500">${escStk(i.item)}</span>
-        <input id="ent-cant-${n}" value="${escStk(i.cantidad||'').replace(/"/g,'&quot;')}" placeholder="cant." style="width:90px;background:var(--papel);border:1px solid var(--linea);border-radius:8px;padding:7px 9px;font-family:inherit;font-size:12px;outline:none">
-      </div>`).join('')}
-    <div class="modal-acciones">
-      <button class="btn-salir" onclick="cerrarMaestro()">Cancelar</button>
-      <button class="btn" id="ent-btn" onclick="insConfirmarEntrega()">Entregar y avisar</button>
-    </div>`;
   document.getElementById('mm-acciones').style.display='none';
+  const md=document.querySelector('#mm-bg .modal');if(md)md.style.maxWidth='680px';
+  insEntPintar();
   document.getElementById('mm-bg').classList.add('abierto');
+}
+function insEntSet(n,campo,v,repintar){const it=insEnt&&insEnt.items[n];if(!it)return;it[campo]=v;if(repintar)insEntPintar();else insEntPie();}
+function insEntPie(){
+  const e=insEnt;if(!e)return;
+  const c=a=>e.items.filter(i=>i.accion===a).length;
+  const t=[c('entrega')&&c('entrega')+' se entrega'+(c('entrega')===1?'':'n'),c('pendiente')&&c('pendiente')+' queda'+(c('pendiente')===1?'':'n')+' pendiente'+(c('pendiente')===1?'':'s'),c('no')&&c('no')+' no se entrega'+(c('no')===1?'':'n')].filter(Boolean).join(' · ');
+  const el=document.getElementById('ent-resumen');if(el)el.textContent=t;
+}
+function insEntPintar(){
+  const e=insEnt;if(!e)return;
+  const seg=(n,a,l,col)=>{const on=e.items[n].accion===a;return `<button type="button" onclick="insEntSet(${n},'accion','${a}',true)" style="padding:6px 10px;font-size:12px;font-weight:600;border:0;border-right:1px solid var(--linea);cursor:pointer;font-family:inherit;white-space:nowrap;${on?'background:'+col+';color:#fff':'background:#fff;color:var(--tinta-3)'}">${l}</button>`;};
+  document.getElementById('mm-campos').innerHTML=`
+    <div class="sub" style="margin-bottom:6px">Elegí qué pasa con cada ítem. Al capataz le llega el detalle por WhatsApp, con el motivo de lo que no se entrega.</div>
+    ${e.items.map((i,n)=>`
+      <div style="border:1px solid ${i.accion==='no'?'#F0C2C2':i.accion==='pendiente'?'#F1DFA8':'var(--linea)'};background:${i.accion==='no'?'#FFFBFB':i.accion==='pendiente'?'#FFFDF6':'#fff'};border-radius:11px;padding:9px 11px;margin-top:8px">
+        <div style="display:flex;justify-content:space-between;gap:9px;align-items:center;flex-wrap:wrap">
+          <span style="font-size:13px;font-weight:600;flex:1;min-width:150px">${escStk(i.item)}</span>
+          <span style="display:flex;gap:7px;align-items:center">
+            ${i.accion==='entrega'?`<input value="${escStk(i.cantidad).replace(/"/g,'&quot;')}" placeholder="cant." oninput="insEntSet(${n},'cantidad',this.value)" style="width:78px;background:var(--papel);border:1px solid var(--linea);border-radius:8px;padding:6px 8px;font-family:inherit;font-size:12px">`:''}
+            <span style="display:inline-flex;border:1px solid var(--linea);border-radius:9px;overflow:hidden">${seg(n,'entrega','✓ Entrega','var(--brote)')}${seg(n,'pendiente','⏳ Queda pendiente','var(--diesel)')}${seg(n,'no','✕ No se entrega','var(--rojo)')}</span>
+          </span>
+        </div>
+        ${i.accion==='no'?`<div style="margin-top:8px">
+          <div style="font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--tinta-3);font-weight:700">¿Por qué? *</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin:5px 0">${INS_MOTIVOS.map(m=>`<button type="button" onclick="insEntSet(${n},'chip','${m}',true)" style="font-size:11.5px;border-radius:20px;padding:3px 10px;cursor:pointer;font-family:inherit;${i.chip===m?'background:var(--rojo-soft);border:1px solid #F0C2C2;color:var(--rojo);font-weight:600':'background:#fff;border:1px solid var(--linea);color:var(--tinta)'}">${m}</button>`).join('')}</div>
+          <input value="${escStk(i.motivo).replace(/"/g,'&quot;')}" placeholder="${i.chip==='Otro'?'Escribí el motivo':'Comentario (opcional): ej. se le entregaron el 02/10'}" oninput="insEntSet(${n},'motivo',this.value)" style="width:100%;box-sizing:border-box;background:#fff;border:1px solid var(--linea);border-radius:8px;padding:7px 9px;font-family:inherit;font-size:12.5px">
+        </div>`:''}
+      </div>`).join('')}
+    <div id="ent-err" style="color:var(--rojo);font-size:12.5px;min-height:18px;margin-top:8px"></div>
+    <div class="modal-acciones" style="justify-content:space-between;align-items:center">
+      <span class="sub" id="ent-resumen" style="font-size:12px"></span>
+      <span style="display:flex;gap:8px"><button class="btn-salir" onclick="cerrarMaestro()">Cancelar</button>
+      <button class="btn" id="ent-btn" onclick="insConfirmarEntrega()">Entregar y avisar</button></span>
+    </div>`;
+  insEntPie();
+}
+function insEntMotivo(i){
+  const c=i.chip==='Otro'?'':i.chip, t=String(i.motivo||'').trim();
+  return c&&t?c+': '+t:(c||t);
 }
 async function insConfirmarEntrega(){
   const e=insEnt;if(!e)return;
-  const items=e.items.map((i,n)=>({id:i.id,entregado:document.getElementById('ent-ck-'+n).checked,cantidad:document.getElementById('ent-cant-'+n).value.trim()}));
-  if(!items.some(i=>i.entregado)){alert('No tildaste ningún ítem. Si no se entrega nada, dejalo pendiente.');return;}
+  const err=m=>{const el=document.getElementById('ent-err');if(el)el.textContent=m;};
+  const sinMotivo=e.items.find(i=>i.accion==='no'&&!insEntMotivo(i));
+  if(sinMotivo){err('Poné por qué no se entrega "'+sinMotivo.item+'".');return;}
+  if(e.items.every(i=>i.accion==='pendiente')){err('Todo quedó pendiente: no hay nada para entregar todavía.');return;}
+  const items=e.items.map(i=>({id:i.id,accion:i.accion,entregado:i.accion==='entrega',cantidad:String(i.cantidad||'').trim(),motivo:i.accion==='no'?insEntMotivo(i):''}));
   const btn=document.getElementById('ent-btn');
   if(btn){btn.disabled=true;btn.textContent='Entregando…';}
   try{
     const r=await api('/api/insumos/'+e.id+'/panol',{method:'POST',body:JSON.stringify({panol:e.k,estado:'entregado',items})});
     cerrarMaestro();insEnt=null;
-    toast(r.completo?'Entregado · el pedido quedó completo':'Entregado lo de '+INS_PAN[e.k].n);
+    const pend=items.filter(i=>i.accion==='pendiente').length;
+    toast(r.completo?'Entregado · el pedido quedó completo':pend?'Entregado · '+pend+' ítem'+(pend===1?'':'s')+' sigue'+(pend===1?'':'n')+' pendiente'+(pend===1?'':'s'):'Listo lo de '+INS_PAN[e.k].n);
     if(!r.notificado)toast('Ojo: el aviso por WhatsApp no salió (el capataz no le escribió al bot en las últimas 24 hs o no tiene teléfono).','error');
     await insRecargar();
-  }catch(err){
+  }catch(ex){
     if(btn){btn.disabled=false;btn.textContent='Entregar y avisar';}
-    alert('No pude entregar: '+(err.message||''));
+    err('No pude entregar: '+(ex.message||''));
   }
 }
 
@@ -1941,9 +1978,9 @@ function insXPdfHtml(x,filas){
     const clave=x.agrupar==='objetivo'?(f=>f.objetivo):(f=>f.panol_nombre);
     const g={};filas.forEach(f=>{(g[clave(f)]=g[clave(f)]||[]).push(f);});
     cuerpo=Object.keys(g).sort((a,b)=>a.localeCompare(b)).map(k=>`<div class="sec"><h2>${e(k)} <span>${g[k].length} ítem${g[k].length===1?'':'s'}</span></h2>
-      <table>${th([x.agrupar==='objetivo'?'Pañol':'Objetivo','Capataz','Insumo','Cant.','Pedido','Entregado','Demora','Estado'])}${g[k].map(f=>`<tr><td>${e(x.agrupar==='objetivo'?f.panol_nombre:f.objetivo)}</td><td>${e(f.capataz)}</td><td>${e(f.insumo)}</td><td>${e(f.cantidad||'')}</td><td>${ar(f.pedido)}</td><td>${f.entregado?ar(f.entregado):'—'}</td><td class="n${f.demora>5?' r':''}">${f.demora!=null?f.demora+' d':'—'}</td><td>${e(f.estado)}</td></tr>`).join('')}</table></div>`).join('');
+      <table>${th([x.agrupar==='objetivo'?'Pañol':'Objetivo','Capataz','Insumo','Cant.','Pedido','Entregado','Demora','Estado'])}${g[k].map(f=>`<tr><td>${e(x.agrupar==='objetivo'?f.panol_nombre:f.objetivo)}</td><td>${e(f.capataz)}</td><td>${e(f.insumo)}</td><td>${e(f.cantidad||'')}</td><td>${ar(f.pedido)}</td><td>${f.entregado?ar(f.entregado):'—'}</td><td class="n${f.demora>5?' r':''}">${f.demora!=null?f.demora+' d':'—'}</td><td>${e(f.estado)}${f.motivo?`<div style="color:#6b766e;font-size:10.5px">${e(f.motivo)}</div>`:''}</td></tr>`).join('')}</table></div>`).join('');
   }
-  const objs=new Set(filas.map(f=>f.objetivo)).size, falt=filas.filter(f=>f.estado==='Faltó').length;
+  const objs=new Set(filas.map(f=>f.objetivo)).size, falt=filas.filter(f=>f.estado==='No se entrega').length;
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${tit} · ${ar(x.desde)} al ${ar(x.hasta)}</title><style>
     body{font:12px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1E2A22;margin:26px}
     h1{font-size:18px;margin:0}.s{color:#6b766e;font-size:11.5px}.cab{display:flex;justify-content:space-between;border-bottom:2px solid #159B51;padding-bottom:8px}
@@ -10977,7 +11014,8 @@ function abrirModalMaestro(m){
   document.getElementById('mm-acciones').style.display='';  // el modal de stock las oculta
   document.getElementById('mm-bg').classList.add('abierto');
 }
-function cerrarMaestro(){document.getElementById('mm-bg').classList.remove('abierto');maestroEdit=null;}
+function cerrarMaestro(){document.getElementById('mm-bg').classList.remove('abierto');maestroEdit=null;
+  const md=document.querySelector('#mm-bg .modal');if(md)md.style.maxWidth='';}   // la entrega de insumos la ensancha
 function toggleObjCargo(){
   const rol=document.getElementById('mm-rolapp').value;
   const wrap=document.getElementById('mm-objcargo-wrap');
