@@ -1,4 +1,4 @@
-const PANEL_BUILD = '2026-12-16 · informe de performance sin la corrección manual';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
+const PANEL_BUILD = '2026-12-16b · informe de performance sin la corrección manual';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
  
 // ── AUTO-ACTUALIZACIÓN (10-ago) ──────────────────────────────────────────────
 // Antes de esto, cada subida al repo obligaba a hacer Ctrl+Shift+R en cada
@@ -7735,9 +7735,9 @@ function informeMecanico(nombre){
   const prevs=(M.lineas||[]).filter(l=>l.det==='preventivo realizado');
   const servs=(M.lineas||[]).filter(l=>/^service cargado/.test(l.det||''));
   // 16-dic: en el informe impreso no se muestra la corrección manual (ni quién
-  // la hizo ni el motivo): queda la fila con sus puntos y la columna vacía.
+  // la hizo ni el motivo): se muestran las horas de taller como en las demás.
   const filaRep=l=>l.origen==='manual'
-    ?`<tr><td>${esc(l.tit)}</td><td class="d"></td><td class="n">${esc(l.pts)}</td></tr>`
+    ?`<tr><td>${esc(l.tit)}</td><td class="d">${esc(l.detInf||'')}${l.conf?` <span class="c c-${esc(l.conf)}">${esc(l.conf)}</span>`:''}</td><td class="n">${esc(l.pts)}</td></tr>`
     :`<tr><td>${esc(l.tit)}</td><td class="d">${esc((l.det||'').replace(/ · confianza (alta|media|baja)/,''))}${l.conf?` <span class="c c-${esc(l.conf)}">${esc(l.conf)}</span>`:''}</td><td class="n">${esc(l.pts)}</td></tr>`;
  
   const w=window.open('','_blank');
@@ -8146,7 +8146,11 @@ async function vRepPerf(view){
     M.trabajo+=p;M.urgencia+=extra;M.total+=p+extra;
     if(origen==='tabla')M.sinAnalizar=(M.sinAnalizar||0)+1;
     if(origen==='ia'&&r.puntos_ia_confianza==='baja')M.flojas=(M.flojas||0)+1;
-    M.lineas.push({tit:(r.tipo_equipo||'—')+' '+(r.numero_unidad||''),det:motivos.join(' · '),
+    // Lo que muestra el informe impreso aunque el puntaje se haya corregido a
+    // mano: las horas de taller del análisis (o la tabla si no se analizó).
+    const hIA=r.puntos_ia_horas!=null?(Math.round(Number(r.puntos_ia_horas)*10)/10):null;
+    const detInf=hIA!=null?hIA+' h de taller':ia!=null?'analizada':perfPesoEquipo(r.tipo_equipo||(r.equipos?r.equipos.nombre:''),r.tipo_falla).et;
+    M.lineas.push({tit:(r.tipo_equipo||'—')+' '+(r.numero_unidad||''),det:motivos.join(' · '),detInf,
       pts:'+'+(p+extra),origen,motivoIA:r.puntos_ia_motivo||'',conf:r.puntos_ia_confianza||'',id:r.id});
   });
   // ── Services cargados: +2, igual que un preventivo ──────────────────
