@@ -1,4 +1,4 @@
-const PANEL_BUILD = '2026-12-14b · insumos: entrega parcial con motivo';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
+const PANEL_BUILD = '2026-12-16 · informe de performance sin la corrección manual';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
  
 // ── AUTO-ACTUALIZACIÓN (10-ago) ──────────────────────────────────────────────
 // Antes de esto, cada subida al repo obligaba a hacer Ctrl+Shift+R en cada
@@ -7734,7 +7734,11 @@ function informeMecanico(nombre){
   const reps=(M.lineas||[]).filter(l=>!l.mal&&l.det!=='preventivo realizado'&&!/^service cargado/.test(l.det||''));
   const prevs=(M.lineas||[]).filter(l=>l.det==='preventivo realizado');
   const servs=(M.lineas||[]).filter(l=>/^service cargado/.test(l.det||''));
-  const filaRep=l=>`<tr><td>${esc(l.tit)}</td><td class="d">${esc((l.det||'').replace(/ · confianza (alta|media|baja)/,''))}${l.conf?` <span class="c c-${esc(l.conf)}">${esc(l.conf)}</span>`:''}</td><td class="n">${esc(l.pts)}</td></tr>`;
+  // 16-dic: en el informe impreso no se muestra la corrección manual (ni quién
+  // la hizo ni el motivo): queda la fila con sus puntos y la columna vacía.
+  const filaRep=l=>l.origen==='manual'
+    ?`<tr><td>${esc(l.tit)}</td><td class="d"></td><td class="n">${esc(l.pts)}</td></tr>`
+    :`<tr><td>${esc(l.tit)}</td><td class="d">${esc((l.det||'').replace(/ · confianza (alta|media|baja)/,''))}${l.conf?` <span class="c c-${esc(l.conf)}">${esc(l.conf)}</span>`:''}</td><td class="n">${esc(l.pts)}</td></tr>`;
  
   const w=window.open('','_blank');
   if(!w){toast('El navegador bloqueó la ventana — permití pop-ups','error');return;}
