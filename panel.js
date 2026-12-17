@@ -1,4 +1,4 @@
-const PANEL_BUILD = '2026-12-16b · informe de performance sin la corrección manual';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
+const PANEL_BUILD = '2026-12-17 · reparaciones: fecha de ingreso en la lista';  // escribí PANEL_BUILD en la consola para saber qué versión está corriendo
  
 // ── AUTO-ACTUALIZACIÓN (10-ago) ──────────────────────────────────────────────
 // Antes de esto, cada subida al repo obligaba a hacer Ctrl+Shift+R en cada
@@ -9283,7 +9283,7 @@ function renderReparaciones(view){
         // Una cerrada sin reparar no es lo mismo que una reparada: se
         // distingue en la lista, sin tener que abrir el detalle.
         r.motivo_cierre?`<div style="margin-top:4px" title="${escStk(r.nota_cierre||'')}"><span class="badge" style="background:var(--diesel-soft);color:#854F0B;font-size:10px">📭 ${escStk(MOTIVO_CIERRE_CORTO[r.motivo_cierre]||'sin reparar')}</span></div>`:''}</td>
-      <td class="mono sub">${hace(r.created_at)}</td></tr>`;}).join('');
+      <td class="mono" style="white-space:nowrap">${r.created_at?new Date(r.created_at).toLocaleDateString('es-AR',{day:'2-digit',month:'2-digit',timeZone:'America/Argentina/Cordoba'}):'—'}<div class="sub" style="font-size:11px">${hace(r.created_at)}</div></td></tr>`;}).join('');
  
   view.innerHTML=`
     <div class="view-head"><div><div class="view-title">Reparaciones</div>
@@ -9300,7 +9300,7 @@ function renderReparaciones(view){
     ${barraFiltros}
     <div class="tablewrap">
       <div class="sub" style="font-size:11px;margin-bottom:7px">Ordenadas por prioridad y, dentro de cada una, las más viejas primero. Tocá una para ver el detalle.</div>
-      <table><thead><tr><th>Prioridad</th><th>Equipo</th><th>Unidad</th><th>Falla</th><th>Objetivo</th><th>Capataz</th><th>Mecánico</th><th>Estado</th><th>Hace</th></tr></thead>
+      <table><thead><tr><th>Prioridad</th><th>Equipo</th><th>Unidad</th><th>Falla</th><th>Objetivo</th><th>Capataz</th><th>Mecánico</th><th>Estado</th><th>Ingresó</th></tr></thead>
       <tbody id="rep-body">${filas||`<tr><td colspan="9"><div class="empty"><div>${repFQ?'Nada con esa búsqueda.':'No hay incidencias con estos filtros.'}</div></div></td></tr>`}</tbody></table></div>`;
   window._repFiltrada=filtrada;
   // El detalle abierto sigue a su reparación aunque la lista se repinte
